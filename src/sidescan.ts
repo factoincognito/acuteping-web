@@ -6,7 +6,7 @@
  * field or a style: the section's own fields and the style are given.
  */
 import { hash, mapLive } from "./colour";
-import { dl, NO_VALUE, niceRangeSS, rad } from "./format";
+import { dl, marks, NO_VALUE, niceRangeSS, rad, scaleEnd } from "./format";
 import { clipBelow, ssAngles, ssCover, ssRange } from "./geometry";
 import { checkSettings } from "./settings";
 import type {
@@ -64,6 +64,100 @@ export const CANVAS = "sim";
  */
 export const ERR_DEPTHS: readonly number[] = [1, 3, 5, 8, 10];
 
+/**
+ * The depth each of `ERR_DEPTHS` stands for in the graphs when the page counts
+ * feet: the same chip, a depth that is a whole number of feet near it.
+ */
+const ERR_DEPTHS_FT: readonly number[] = [3, 10, 15, 25, 35];
+
+/** How the two error graphs are laid out in the unit of each system. */
+const ERR_SCALES = {
+  metric: {
+    xmax: 30,
+    xstep: 5,
+    pathStep: 0.25,
+    pathEnd: 30.0001,
+    ystepFor: (highest: number): number => {
+      if (highest <= 2) return 0.5;
+      return highest <= 5 ? 1 : 2;
+    },
+    relMinX: 30,
+    relRound: 10,
+    relTicks: (xmax: number): number => {
+      if (xmax <= 40) return 5;
+      return xmax <= 100 ? 10 : 20;
+    },
+    exampleDepth: 10,
+    exampleAt: 20,
+  },
+  imperial: {
+    xmax: 100,
+    xstep: 20,
+    pathStep: 0.8,
+    pathEnd: 100.0001,
+    ystepFor: (highest: number): number => {
+      if (highest <= 6) return 2;
+      return highest <= 16 ? 5 : 10;
+    },
+    relMinX: 100,
+    relRound: 50,
+    relTicks: (xmax: number): number => {
+      if (xmax <= 130) return 20;
+      return xmax <= 330 ? 50 : 100;
+    },
+    exampleDepth: 35,
+    exampleAt: 70,
+  },
+} as const;
+
+/** The depth a chip of the error graphs stands for, in the unit of the page. */
+export function errDepthShown(f: Formatter, key: number): number {
+  const at = ERR_DEPTHS.indexOf(key);
+  return f.system === "imperial" ? (ERR_DEPTHS_FT[at] ?? key) : key;
+}
+
+/** The texts of the page around the error graph that name a depth or a distance: its label and its worked example. */
+export interface WorkedExample {
+  /** What the picture of the graph is for the screen reader's. */
+  readonly aria: string;
+  /** The line above the example. */
+  readonly label: string;
+  /** The rows of the example: the term and its value. */
+  readonly rows: readonly (readonly [string, string])[];
+  /** The same example worked out in the Math section. */
+  readonly math: string;
+}
+
+/**
+ * The worked example of the error graph and the label of its picture, in the
+ * unit of the page: a depth of 10 m and an object 20 m out on the screen, or
+ * 35 ft and 70 ft, which are the same chip and a whole number of feet.
+ */
+export function workedExample(f: Formatter): WorkedExample {
+  const S = ERR_SCALES[f.system];
+  const d = S.exampleDepth;
+  const x = S.exampleAt;
+  const u = f.unit;
+  const t = Math.sqrt(x * x - d * d);
+  const e1 = x - t;
+  const e2 = t - d;
+  const one = (v: number): string => v.toFixed(1);
+  const depths = ERR_DEPTHS.map((key) => errDepthShown(f, key));
+  const last = depths[depths.length - 1];
+  const list = `${depths.slice(0, -1).join(", ")} and ${last}`;
+  return {
+    aria: `Error of both shortcuts versus screen distance for depths ${list} ${u}`,
+    label: `How to read it: ${d} ${u} depth, object ${x} ${u} out on the screen (marked with dots)`,
+    rows: [
+      ["x-axis = screen (slant) distance", `${one(x)} ${u}`],
+      [`Solid: ${one(x)} − error ${one(e1)}`, `= ${one(t)} ${u}`],
+      [`Dashed: (${one(x)} − ${d}) + error ${one(e2)}`, `= ${one(t)} ${u}`],
+      [`True horizontal √(${x}² − ${d}²)`, `= ${one(t)} ${u}`],
+    ],
+    math: `Example, d = ${d} ${u}, x = ${x} ${u}: true horizontal √(${x * x} − ${d * d}) = ${one(t)} ${u}. Solid error ${x} − ${one(t)} = ${one(e1)} ${u}, dashed error ${one(t)} − ${d} = ${one(e2)} ${u}, and ${one(e1)} + ${one(e2)} = ${d} ${u} = d.`,
+  };
+}
+
 /** The depth of the relative-error graph when the saved one is none of `ERR_DEPTHS`. */
 const REL_DEPTH_FALLBACK = 5;
 
@@ -89,12 +183,13 @@ const FONT_DATA = "--font-data";
 const NO_GAP_UNDER = 0.005;
 
 /** The messages of the section that name no value, word for word as the earlier page has them. */
-const MESSAGES = {
-  reading: "Enter the distance you read on the screen, 0 m or more.",
-  shadowEnd: "The shadow end must be farther out than its start.",
-  objectRange: "Enter where the object is drawn, more than 0 m.",
-  objectCloser: "The object must be drawn closer than its shadow.",
-} as const;
+const textsOf = (unit: string) =>
+  ({
+    reading: `Enter the distance you read on the screen, 0 ${unit} or more.`,
+    shadowEnd: "The shadow end must be farther out than its start.",
+    objectRange: `Enter where the object is drawn, more than 0 ${unit}.`,
+    objectCloser: "The object must be drawn closer than its shadow.",
+  }) as const;
 
 /** The two sides of the boat, as the sign of the distance across: port, then starboard. */
 const SIDES = [-1, 1] as const;
@@ -146,6 +241,22 @@ function shownIn(message: string): ElementPatch {
 }
 
 /**
+ * Where the sketch of a reading puts the transducer (`tx`, `ty`), how many
+ * units of the figure a metre is (`s`) and where the bottom is (`yb`), for the
+ * depth `H` and the distance `R` in metres. The figures drawn over the sketch
+ * (`myth.ts`) stand on the same frame.
+ */
+export function sketchFrame(
+  H: number,
+  R: number,
+): { readonly tx: number; readonly ty: number; readonly s: number; readonly yb: number } {
+  const tx = 24;
+  const ty = 22;
+  const s = Math.min(276 / Math.max(R, 0.5), 124 / H);
+  return { tx, ty, s, yb: ty + H * s };
+}
+
+/**
  * The sketch of a reading, seen from behind (`drawSketch`, lines 298 to 323):
  * the depth `H` and the distance `R` read on the screen, in metres. A target at
  * or beyond the depth is drawn on the bottom, a nearer one as the arc it can be
@@ -154,16 +265,13 @@ function shownIn(message: string): ElementPatch {
  */
 function sketch(f: Formatter, H: number, R: number): string {
   if (!(H > 0) || !(R >= 0)) return "";
-  const tx = 24;
-  const ty = 22;
-  const s = Math.min(276 / Math.max(R, 0.5), 124 / H);
-  const yb = ty + H * s;
+  const { tx, ty, s, yb } = sketchFrame(H, R);
   let g = "";
   g += '<line x1="8" y1="14" x2="312" y2="14" stroke="var(--water)" stroke-width="1.2"/>';
   g += `<rect x="8" y="${yb}" width="304" height="${Math.max(172 - yb - 22, 6)}" fill="var(--ground)" opacity="0.6"/>`;
   g += `<line x1="8" y1="${yb}" x2="312" y2="${yb}" stroke="var(--muted)" stroke-width="1.2"/>`;
   g += `<line x1="${tx}" y1="${ty + 2}" x2="${tx}" y2="${yb}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 3"/>`;
-  g += `<text x="${tx + 6}" y="${(ty + yb) / 2 + 4}" font-family="var(--font-data)" font-size="11" fill="var(--muted)">H ${f.fmt(H)}</text>`;
+  g += `<text x="${tx + 6}" y="${(ty + yb) / 2 + 4}" font-family="var(--font-data)" font-size="11" fill="var(--muted)">H ${f.len(H)}</text>`;
   if (R >= H) {
     const x = Math.sqrt(R * R - H * H);
     const px = tx + x * s;
@@ -171,10 +279,10 @@ function sketch(f: Formatter, H: number, R: number): string {
     g += `<line x1="${tx}" y1="${yb + 10}" x2="${px}" y2="${yb + 10}" stroke="var(--fg)" stroke-width="1"/>`;
     g += `<circle cx="${px}" cy="${yb}" r="4.5" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>`;
     const lx = Math.min(Math.max((tx + px) / 2, 60), 260);
-    g += `<text x="${lx}" y="${yb + 24}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--fg)">horizontal ${f.fmt(x)} m</text>`;
+    g += `<text x="${lx}" y="${yb + 24}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--fg)">horizontal ${f.m(x)}</text>`;
     const mx = (tx + px) / 2 + 6;
     const my = (ty + yb) / 2 - 6;
-    g += `<text x="${Math.min(mx, 250)}" y="${Math.max(my, 30)}" font-family="var(--font-data)" font-size="11" fill="var(--accent)">screen ${f.fmt(R)} m</text>`;
+    g += `<text x="${Math.min(mx, 250)}" y="${Math.max(my, 30)}" font-family="var(--font-data)" font-size="11" fill="var(--accent)">screen ${f.m(R)}</text>`;
   } else {
     const r = R * s;
     g += `<path d="M ${tx + r} ${ty} A ${r} ${r} 0 0 1 ${tx} ${ty + r}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4"/>`;
@@ -194,17 +302,17 @@ function readingView(f: Formatter, H: number, local: SectionLocal): SectionView 
   const R = localNumber(local, FIELD_READING);
   const okR = R >= 0;
   const view: Record<string, ElementPatch> = {
-    "ssR-err": shownIn(okR ? "" : MESSAGES.reading),
+    "ssR-err": shownIn(okR ? "" : textsOf(f.unit).reading),
     sketch: { html: sketch(f, H, okR ? R : Number.NaN) },
   };
   if (okR && R >= H) {
     const x = Math.sqrt(R * R - H * H);
     view["out-label"] = { text: "Horizontal distance to target on the bottom" };
-    view["out-x"] = { text: `${f.fmt(x)} m` };
+    view["out-x"] = { text: `${f.m(x)}` };
     view["out-note"] = { hidden: true };
     view.compare = { hidden: false };
-    view.c1 = { text: `${f.fmt(R)} m (${f.fmt(R - x)} too far)` };
-    view.c2 = { text: `${f.fmt(R - H)} m (${f.fmt(x - (R - H))} too short)` };
+    view.c1 = { text: `${f.m(R)} (${f.len(R - x)} too far)` };
+    view.c2 = { text: `${f.m(R - H)} (${f.len(x - (R - H))} too short)` };
   } else if (okR) {
     view["out-label"] = { text: "Target is inside the water column band" };
     view["out-x"] = { text: NO_VALUE };
@@ -234,30 +342,30 @@ function shadowView(f: Formatter, H: number, local: SectionLocal): SectionView {
   const s2 = localNumber(local, FIELD_SHADOW_END);
   let bErr = "";
   if (!(s1 >= H)) {
-    bErr = `The shadow start must be at or beyond the depth (${f.fmt(H)} m). A shadow always falls on the bottom.`;
-  } else if (!(s2 > s1)) bErr = MESSAGES.shadowEnd;
+    bErr = `The shadow start must be at or beyond the depth (${f.m(H)}). A shadow always falls on the bottom.`;
+  } else if (!(s2 > s1)) bErr = textsOf(f.unit).shadowEnd;
   view["b-err"] = shownIn(bErr);
   view["b-res"] = { hidden: bErr !== "" };
   if (bErr === "") {
     const x1 = Math.sqrt(s1 * s1 - H * H);
     const x2 = Math.sqrt(s2 * s2 - H * H);
-    view["b-h"] = { text: `${f.fmt((H * (x2 - x1)) / x2)} m` };
-    view["b-x"] = { text: `${f.fmt(x1)} m` };
+    view["b-h"] = { text: `${f.m((H * (x2 - x1)) / x2)}` };
+    view["b-x"] = { text: `${f.m(x1)}` };
   }
   const ro = localNumber(local, FIELD_OBJECT);
   const rs = localNumber(local, FIELD_OBJECT_SHADOW);
   let sErr = "";
-  if (!(ro > 0)) sErr = MESSAGES.objectRange;
+  if (!(ro > 0)) sErr = textsOf(f.unit).objectRange;
   else if (!(rs >= H)) {
-    sErr = `The shadow must be at or beyond the depth (${f.fmt(H)} m). A shadow always falls on the bottom.`;
-  } else if (!(ro < rs)) sErr = MESSAGES.objectCloser;
+    sErr = `The shadow must be at or beyond the depth (${f.m(H)}). A shadow always falls on the bottom.`;
+  } else if (!(ro < rs)) sErr = textsOf(f.unit).objectCloser;
   view["s-err"] = shownIn(sErr);
   view["s-res"] = { hidden: sErr !== "" };
   if (sErr === "") {
     const d = (H * ro) / rs;
-    view["s-d"] = { text: `${f.fmt(d)} m` };
-    view["s-a"] = { text: `${f.fmt(H - d)} m` };
-    view["s-x"] = { text: `${f.fmt((ro * Math.sqrt(rs * rs - H * H)) / rs)} m` };
+    view["s-d"] = { text: `${f.m(d)}` };
+    view["s-a"] = { text: `${f.m(H - d)}` };
+    view["s-x"] = { text: `${f.m((ro * Math.sqrt(rs * rs - H * H)) / rs)}` };
   }
   return view;
 }
@@ -304,12 +412,16 @@ function simObject(mode: string, H: number, local: SectionLocal): SimObject | nu
 }
 
 /** The range of the simulated screen to each side, in metres (line 366). */
-function simRange(H: number, obj: SimObject | null): number {
-  return niceRangeSS(Math.max(H * 1.4, obj ? obj.far * 1.25 : H * 2.5));
+function simRange(f: Formatter, H: number, obj: SimObject | null): number {
+  return f.metres(niceRangeSS(f.shown(Math.max(H * 1.4, obj ? obj.far * 1.25 : H * 2.5))));
 }
 
 /** The distance between two marks of a picture that reaches `range` metres. */
-function markStep(range: number): number {
+function markStep(f: Formatter, range: number): number {
+  if (f.system === "imperial") {
+    if (range <= 65) return 20;
+    return range <= 200 ? 50 : 100;
+  }
   if (range <= 20) return 5;
   return range <= 60 ? 10 : 25;
 }
@@ -321,31 +433,31 @@ function markStep(range: number): number {
  */
 function simView(f: Formatter, H: number, mode: string, local: SectionLocal): SectionView {
   const obj = simObject(mode, H, local);
-  const range = simRange(H, obj);
+  const range = simRange(f, H, obj);
   if (!obj) {
     return {
       "sim-vals": { hidden: true },
       "sim-cap": {
-        text: `Fix the shadow values above to place the object. Range ${range} m per side.`,
+        text: `Fix the shadow values above to place the object. Range ${f.mNum(range, 0)} per side.`,
       },
     };
   }
-  const depth: [string, string] = ["Depth under transducer (H)", `${f.fmt(H)} m`];
+  const depth: [string, string] = ["Depth under transducer (H)", `${f.m(H)}`];
   if (obj.kind === "bottom") {
     return {
       "sim-vals": {
         html: dl([
           depth,
-          ["Screen distance to object (slant)", `${f.fmt(obj.s1)} m`],
-          ["True horizontal distance", `${f.fmt(Math.sqrt(obj.s1 * obj.s1 - H * H))} m`],
-          ["Object depth (on the bottom)", `${f.fmt(H)} m`],
-          ["Object height", `${f.fmt(obj.h)} m`],
-          ["Shadow ends on screen at", `${f.fmt(obj.s2)} m`],
+          ["Screen distance to object (slant)", `${f.m(obj.s1)}`],
+          ["True horizontal distance", `${f.m(Math.sqrt(obj.s1 * obj.s1 - H * H))}`],
+          ["Object depth (on the bottom)", `${f.m(H)}`],
+          ["Object height", `${f.m(obj.h)}`],
+          ["Shadow ends on screen at", `${f.m(obj.s2)}`],
         ]),
         hidden: false,
       },
       "sim-cap": {
-        text: `Object on the bottom, about ${f.fmt(obj.h)} m tall, starboard side, passed and now halfway down. Range ${range} m per side.`,
+        text: `Object on the bottom, about ${f.m(obj.h)} tall, starboard side, passed and now halfway down. Range ${f.mNum(range, 0)} per side.`,
       },
     };
   }
@@ -354,19 +466,19 @@ function simView(f: Formatter, H: number, mode: string, local: SectionLocal): Se
     "sim-vals": {
       html: dl([
         depth,
-        ["Screen distance to object (slant)", `${f.fmt(obj.ro)} m`],
+        ["Screen distance to object (slant)", `${f.m(obj.ro)}`],
         [
           "True horizontal distance",
-          `${f.fmt((obj.ro * Math.sqrt(obj.rs * obj.rs - H * H)) / obj.rs)} m`,
+          `${f.m((obj.ro * Math.sqrt(obj.rs * obj.rs - H * H)) / obj.rs)}`,
         ],
-        ["Object depth below transducer", `${f.fmt(dd)} m`],
-        ["Height above bottom", `${f.fmt(H - dd)} m`],
-        ["Shadow on screen at", `${f.fmt(obj.rs)} m`],
+        ["Object depth below transducer", `${f.m(dd)}`],
+        ["Height above bottom", `${f.m(H - dd)}`],
+        ["Shadow on screen at", `${f.m(obj.rs)}`],
       ]),
       hidden: false,
     },
     "sim-cap": {
-      text: `Suspended object ${f.fmt((H * obj.ro) / obj.rs)} m below the transducer, starboard side, passed and now halfway down. Range ${range} m per side.`,
+      text: `Suspended object ${f.m((H * obj.ro) / obj.rs)} below the transducer, starboard side, passed and now halfway down. Range ${f.mNum(range, 0)} per side.`,
     },
   };
 }
@@ -446,7 +558,7 @@ export function paintSideScan(surface: Surface, input: SideScanPaintInput): void
   ctx.fillStyle = SCREEN.background;
   ctx.fillRect(0, 0, W, Ht);
   const obj = simObject(ui.ssMode, H, local);
-  const range = simRange(H, obj);
+  const range = simRange(f, H, obj);
   const mpp = range / cx;
   const img = ctx.createImageData(W, Ht);
   const d = img.data;
@@ -470,28 +582,29 @@ export function paintSideScan(surface: Surface, input: SideScanPaintInput): void
   ctx.moveTo(cx, 0);
   ctx.lineTo(cx, Ht);
   ctx.stroke();
-  const step = markStep(range);
+  const shownRange = scaleEnd(f, range);
+  const step = markStep(f, shownRange);
   ctx.font = `11px ${font}`;
   ctx.fillStyle = SCREEN.label;
   ctx.textAlign = "center";
   ctx.strokeStyle = SCREEN.rangeLine;
   ctx.setLineDash([2, 6]);
-  for (let m = step; m < range; m += step) {
-    for (const x of [cx - m / mpp, cx + m / mpp]) {
+  for (const { value, at } of marks(f, step, shownRange, step, false)) {
+    for (const x of [cx - at / mpp, cx + at / mpp]) {
       ctx.beginPath();
       ctx.moveTo(x, 14);
       ctx.lineTo(x, Ht);
       ctx.stroke();
     }
-    ctx.fillText(String(m), cx + m / mpp, 11);
-    ctx.fillText(String(m), cx - m / mpp, 11);
+    ctx.fillText(String(value), cx + at / mpp, 11);
+    ctx.fillText(String(value), cx - at / mpp, 11);
   }
   ctx.setLineDash([]);
   ctx.fillStyle = SCREEN.label;
   ctx.textAlign = "left";
   ctx.fillText("Port", 4, Ht - 6);
   ctx.textAlign = "right";
-  ctx.fillText(`Stbd ${range} m`, W - 4, Ht - 6);
+  ctx.fillText(`Stbd ${f.mNum(range, 0)}`, W - 4, Ht - 6);
   ctx.font = `12px ${font}`;
   for (const hx of [cx - H / mpp, cx + H / mpp]) {
     ctx.setLineDash([]);
@@ -510,7 +623,7 @@ export function paintSideScan(surface: Surface, input: SideScanPaintInput): void
     ctx.stroke();
   }
   ctx.setLineDash([]);
-  const hl = `depth H ${f.fmt(H)} m`;
+  const hl = `depth H ${f.m(H)}`;
   const hw = ctx.measureText(hl).width;
   const hx2 = cx + H / mpp;
   ctx.fillStyle = SCREEN.depthLabelUnder;
@@ -535,7 +648,7 @@ export function paintSideScan(surface: Surface, input: SideScanPaintInput): void
   ctx.moveTo(ex, by + 5);
   ctx.lineTo(ex, oy - 12);
   ctx.stroke();
-  const lab = `screen ${f.fmt(rObj)} m`;
+  const lab = `screen ${f.m(rObj)}`;
   const tw = ctx.measureText(lab).width;
   const lx = Math.min(Math.max((cx + ex) / 2, cx + tw / 2 + 4), W - tw / 2 - 4);
   ctx.fillStyle = SCREEN.objectLabelUnder;
@@ -546,9 +659,9 @@ export function paintSideScan(surface: Surface, input: SideScanPaintInput): void
 }
 
 /** The line under both graphs that says what their distances are. */
-function graphCaption(): string {
+function graphCaption(f: Formatter): string {
   const { left, right, bottom, width } = GRAPH;
-  return `<text x="${(left + width - right) / 2}" y="${bottom + 32}" text-anchor="middle" font-size="11" fill="var(--muted)">Distance on screen (m)</text>`;
+  return `<text x="${(left + width - right) / 2}" y="${bottom + 32}" text-anchor="middle" font-size="11" fill="var(--muted)">Distance on screen (${f.unit})</text>`;
 }
 
 /**
@@ -559,31 +672,31 @@ function graphCaption(): string {
  * depth. The numbers of the graph are written with a decimal point in every
  * locale, as the earlier page writes them.
  */
-function errGraph(errOn: Readonly<Record<string, boolean>>): string {
+function errGraph(f: Formatter, errOn: Readonly<Record<string, boolean>>): string {
   const { left: L, right: Rm, top: T, bottom: B, width: Wd } = GRAPH;
-  const vis = ERR_DEPTHS.filter((h) => errOn[h]);
+  const S = ERR_SCALES[f.system];
+  const vis = ERR_DEPTHS.filter((h) => errOn[h]).map((h) => errDepthShown(f, h));
   const highest = vis.length ? Math.max(...vis) : 1;
-  let ystep = 2;
-  if (highest <= 2) ystep = 0.5;
-  else if (highest <= 5) ystep = 1;
+  const ystep = S.ystepFor(highest);
   const ymax = Math.ceil(highest / ystep) * ystep;
-  const X = (v: number): number => L + (v / 30) * (Wd - L - Rm);
+  const X = (v: number): number => L + (v / S.xmax) * (Wd - L - Rm);
   const Y = (v: number): number => B - (v / ymax) * (B - T);
   let g = "";
   for (let yv = 0; yv <= ymax + 1e-9; yv += ystep) {
     g += `<line x1="${L}" x2="${Wd - Rm}" y1="${Y(yv)}" y2="${Y(yv)}" stroke="var(--line)" stroke-width="${yv === 0 ? 1.2 : 0.6}"/>`;
     g += `<text x="${L - 6}" y="${Y(yv) + 4}" text-anchor="end" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${ystep < 1 ? yv.toFixed(1) : yv}</text>`;
   }
-  for (let xv = 0; xv <= 30; xv += 5) {
+  for (let xv = 0; xv <= S.xmax; xv += S.xstep) {
     g += `<text x="${X(xv)}" y="${B + 16}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${xv}</text>`;
   }
-  g += graphCaption();
-  g += `<text x="4" y="${T + 2}" font-size="11" fill="var(--muted)" dominant-baseline="hanging">m</text>`;
-  for (const [i, H] of ERR_DEPTHS.entries()) {
-    if (!errOn[H]) continue;
+  g += graphCaption(f);
+  g += `<text x="4" y="${T + 2}" font-size="11" fill="var(--muted)" dominant-baseline="hanging">${f.unit}</text>`;
+  for (const [i, key] of ERR_DEPTHS.entries()) {
+    if (!errOn[key]) continue;
+    const H = errDepthShown(f, key);
     let a = "";
     let b = "";
-    for (let R = H; R <= 30.0001; R += 0.25) {
+    for (let R = H; R <= S.pathEnd; R += S.pathStep) {
       const t = Math.sqrt(Math.max(R * R - H * H, 0));
       a += `${a ? "L" : "M"}${X(R).toFixed(1)} ${Y(R - t).toFixed(1)}`;
       b += `${b ? "L" : "M"}${X(R).toFixed(1)} ${Y(t - (R - H)).toFixed(1)}`;
@@ -593,15 +706,16 @@ function errGraph(errOn: Readonly<Record<string, boolean>>): string {
     g += `<path d="${b}" fill="none" stroke="${c}" stroke-width="2" stroke-dasharray="6 4" stroke-linejoin="round"/>`;
   }
   if (errOn[10]) {
-    const t20 = Math.sqrt(300);
-    const e1 = 20 - t20;
-    const e2 = t20 - 10;
-    g += `<line x1="${X(20)}" x2="${X(20)}" y1="${T}" y2="${B}" stroke="var(--muted)" stroke-width="0.8" stroke-dasharray="2 3"/>`;
+    const at = S.exampleAt;
+    const t20 = Math.sqrt(at * at - S.exampleDepth * S.exampleDepth);
+    const e1 = at - t20;
+    const e2 = t20 - S.exampleDepth;
+    g += `<line x1="${X(at)}" x2="${X(at)}" y1="${T}" y2="${B}" stroke="var(--muted)" stroke-width="0.8" stroke-dasharray="2 3"/>`;
     for (const e of [e1, e2]) {
-      g += `<circle cx="${X(20)}" cy="${Y(e)}" r="4.5" fill="var(--s5)" stroke="var(--surface)" stroke-width="2"/>`;
+      g += `<circle cx="${X(at)}" cy="${Y(e)}" r="4.5" fill="var(--s5)" stroke="var(--surface)" stroke-width="2"/>`;
     }
-    g += `<text x="${X(20) + 7}" y="${Y(e1) - 6}" font-family="var(--font-data)" font-size="11" fill="var(--fg)">2.7</text>`;
-    g += `<text x="${X(20) + 7}" y="${Y(e2) - 6}" font-family="var(--font-data)" font-size="11" fill="var(--fg)">7.3</text>`;
+    g += `<text x="${X(at) + 7}" y="${Y(e1) - 6}" font-family="var(--font-data)" font-size="11" fill="var(--fg)">${e1.toFixed(1)}</text>`;
+    g += `<text x="${X(at) + 7}" y="${Y(e2) - 6}" font-family="var(--font-data)" font-size="11" fill="var(--fg)">${e2.toFixed(1)}</text>`;
   }
   return g;
 }
@@ -663,9 +777,11 @@ export function dashAt(p: number, d: number): number {
 function relView(relDepth: unknown, f: Formatter): SectionView {
   const { left: L, right: Rm, top: T, bottom: B, width: Wd } = GRAPH;
   const ymax = 20;
+  const S = ERR_SCALES[f.system];
   const saved = Number(relDepth);
-  const d = ERR_DEPTHS.includes(saved) ? saved : REL_DEPTH_FALLBACK;
-  const xmax = Math.max(30, Math.ceil((solidAt(0.01, d) * 1.15) / 10) * 10);
+  const key = ERR_DEPTHS.includes(saved) ? saved : REL_DEPTH_FALLBACK;
+  const d = errDepthShown(f, key);
+  const xmax = Math.max(S.relMinX, Math.ceil((solidAt(0.01, d) * 1.15) / S.relRound) * S.relRound);
   const X = (v: number): number => L + (v / xmax) * (Wd - L - Rm);
   const Y = (v: number): number => B - (Math.min(v, ymax) / ymax) * (B - T);
   let g = "";
@@ -673,14 +789,12 @@ function relView(relDepth: unknown, f: Formatter): SectionView {
     g += `<line x1="${L}" x2="${Wd - Rm}" y1="${Y(yv)}" y2="${Y(yv)}" stroke="var(--line)" stroke-width="${yv === 0 ? 1.2 : 0.6}"/>`;
     g += `<text x="${L - 6}" y="${Y(yv) + 4}" text-anchor="end" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${yv}%</text>`;
   }
-  let xs = 20;
-  if (xmax <= 40) xs = 5;
-  else if (xmax <= 100) xs = 10;
+  const xs = S.relTicks(xmax);
   for (let xv = 0; xv <= xmax; xv += xs) {
     g += `<text x="${X(xv)}" y="${B + 16}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${xv}</text>`;
   }
-  g += graphCaption();
-  const col = `var(--s${ERR_DEPTHS.indexOf(d) + 1})`;
+  g += graphCaption(f);
+  const col = `var(--s${ERR_DEPTHS.indexOf(key) + 1})`;
   for (const [i, p] of REL_SHARES.entries()) {
     const xc = solidAt(p, d);
     g += `<line x1="${X(xc)}" x2="${X(xc)}" y1="${T}" y2="${B}" stroke="var(--muted)" stroke-width="0.8" stroke-dasharray="2 3"/>`;
@@ -700,10 +814,10 @@ function relView(relDepth: unknown, f: Formatter): SectionView {
   g += `<path d="${b}" fill="none" stroke="${col}" stroke-width="2" stroke-dasharray="6 4"/>`;
   g += `<path d="${a}" fill="none" stroke="${col}" stroke-width="2"/>`;
   const table =
-    `<div><dt>Depth ${f.fmt(d)} m</dt><dd>screen distance</dd></div>` +
+    `<div><dt>Depth ${f.m(f.metres(d))}</dt><dd>screen distance</dd></div>` +
     REL_SHARES.map(
       (p) =>
-        `<div><dt>Under ${Math.round(p * 100)}% from</dt><dd>solid ${f.dist(solidAt(p, d))} · dashed ${f.dist(dashAt(p, d))}</dd></div>`,
+        `<div><dt>Under ${Math.round(p * 100)}% from</dt><dd>solid ${f.dist(f.metres(solidAt(p, d)))} · dashed ${f.dist(f.metres(dashAt(p, d)))}</dd></div>`,
     ).join("");
   return { "rel-svg": { html: g }, "rel-tab": { html: table } };
 }
@@ -767,9 +881,9 @@ function beamView(f: Formatter, a: Settings, ssf: unknown, align: string | undef
     '<text x="8" y="12" font-size="11" fill="var(--muted)">port</text><text x="332" y="12" text-anchor="end" font-size="11" fill="var(--muted)">starboard</text>';
   if (hitsBottom) {
     if (xIn >= NO_GAP_UNDER) {
-      g += `<text x="${L}" y="${top + H * s + 24}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--fg)">gap ${f.fmt(2 * xIn)} m</text>`;
+      g += `<text x="${L}" y="${top + H * s + 24}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--fg)">gap ${f.m(2 * xIn)}</text>`;
     }
-    g += `<text x="${L + ((xIn + xOut) / 2) * s}" y="${top + H * s + 38}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--fg)">${xIn < NO_GAP_UNDER ? "0" : f.fmt(xIn)}–${f.fmt(xOut)} m</text>`;
+    g += `<text x="${L + ((xIn + xOut) / 2) * s}" y="${top + H * s + 38}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--fg)">${xIn < NO_GAP_UNDER ? "0" : f.len(xIn)}–${f.m(xOut)}</text>`;
   }
 
   const ex = Math.max(1, 26 / (R * Math.tan(rad(t / 2)) * s));
@@ -809,11 +923,11 @@ function beamView(f: Formatter, a: Settings, ssf: unknown, align: string | undef
   gt += `<text x="${L + 4}" y="14" font-size="11" fill="var(--muted)">↑ heading</text>`;
   gt += `<path d="M ${L} ${cyT - 12} L ${L + 5} ${cyT - 2} L ${L + 5} ${cyT + 10} L ${L - 5} ${cyT + 10} L ${L - 5} ${cyT - 2} Z" fill="var(--fg)"/>`;
   gt += `<text x="${L - 8}" y="${cyT - 30}" text-anchor="end" font-size="11" fill="var(--muted)">port fan</text><text x="${L + 8}" y="${cyT - 30}" font-size="11" fill="var(--muted)">starboard fan</text>`;
-  const tick = markStep(R);
-  for (let m = 0; m <= Xmax + 1e-9; m += tick) {
+  const tick = markStep(f, f.shown(R));
+  for (const { value, at } of marks(f, 0, f.shown(Xmax) + 1e-9, tick)) {
     for (const sd of SIDES) {
-      if (m === 0 && sd === 1) continue;
-      gt += `<text x="${L + sd * m * s}" y="150" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${m}</text>`;
+      if (value === 0 && sd === 1) continue;
+      gt += `<text x="${L + sd * at * s}" y="150" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${value}</text>`;
     }
   }
   gt += `<text x="336" y="132" text-anchor="end" font-size="11" fill="var(--muted)">${ex > 1.05 ? `front-to-back ×${f.num(ex, 0)} to be visible` : "to scale"}</text>`;
@@ -822,18 +936,18 @@ function beamView(f: Formatter, a: Settings, ssf: unknown, align: string | undef
   if (fc.r) {
     used =
       R < a.ssr
-        ? ` (this frequency's maximum; your setting is ${f.fmt(a.ssr)} m)`
-        : ` (maximum for this frequency ${f.fmt(fc.r)} m)`;
+        ? ` (this frequency's maximum; your setting is ${f.m(a.ssr)})`
+        : ` (maximum for this frequency ${f.m(fc.r)})`;
   }
   const rows: [string, string][] = [
     [
       "Frequency drawn",
       `${fc.f}, ${f.num(fc.a, 0)}° fan${kf < 0.999 ? `, drawn ${f.num(kf, 2)}× as wide and thick as the widest` : ""}`,
     ],
-    ["Range used", `${f.fmt(R)} m per side${used}`],
+    ["Range used", `${f.m(R)} per side${used}`],
     [
       "Blind gap under the boat",
-      xIn < NO_GAP_UNDER ? "none, the fans reach straight down" : `${f.fmt(2 * xIn)} m wide`,
+      xIn < NO_GAP_UNDER ? "none, the fans reach straight down" : `${f.m(2 * xIn)} wide`,
     ],
   ];
   if (hitsBottom) {
@@ -845,7 +959,7 @@ function beamView(f: Formatter, a: Settings, ssf: unknown, align: string | undef
     rows.push(["Limited by", limit]);
     rows.push([
       "Strip length at the outer edge",
-      `${f.fmt(2 * Math.hypot(xOut, H) * Math.tan(rad(t / 2)))} m front to back`,
+      `${f.m(2 * Math.hypot(xOut, H) * Math.tan(rad(t / 2)))} front to back`,
     ]);
   } else rows.push(["Bottom covered", "none, the range doesn't reach the bottom"]);
   return {
@@ -887,7 +1001,7 @@ export function sideScanView(input: SideScanInput): SectionView {
   const view: Record<string, ElementPatch> = {
     "bottom-tool": { hidden: ui.ssMode !== MODE_BOTTOM },
     "susp-tool": { hidden: ui.ssMode !== MODE_SUSPENDED },
-    "err-svg": { html: errGraph(ui.errOn) },
+    "err-svg": { html: errGraph(f, ui.errOn) },
     ...relView(ui.relDepth, f),
     "ss-serr": shownIn(bad ? `Fix the ${bad} in Settings.` : ""),
   };

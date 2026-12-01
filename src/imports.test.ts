@@ -266,9 +266,10 @@ describe("the real src/", () => {
     expect(Object.keys(sources)).toEqual(
       expect.arrayContaining(["types.ts", "format.ts", "colour.ts", "state.ts", "imports.test.ts"]),
     );
-    expect(graph.get("format.ts")).toEqual(["types.ts"]);
+    expect(graph.get("format.ts")).toEqual(["types.ts", "units.ts"]);
+    expect(graph.get("units.ts")).toEqual(["types.ts"]);
     expect(graph.get("colour.ts")).toEqual(["types.ts"]);
-    expect(graph.get("state.ts")).toEqual(["types.ts"]);
+    expect(graph.get("state.ts")).toEqual(["labtabs.ts", "quickboat.ts", "types.ts"]);
     expect(graph.get("format.test.ts")).toEqual(["format.ts"]);
     expect(specifiers(sources["colour.test.ts"] ?? "")).toEqual([
       "../fixtures/legacy/all-open/dark/page.json",

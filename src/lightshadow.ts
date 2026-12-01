@@ -310,9 +310,9 @@ export function lightShadowView(input: LightShadowInput): SectionView {
   const fx = localNumber(local, FIELD_DISTANCE);
   const fh = localNumber(local, FIELD_HEIGHT);
   let e = !(fx >= 0 && fx <= Xw)
-    ? `Enter a fish distance from 0 to ${f.fmt(Xw)} m (5 × the depth).`
+    ? `Enter a fish distance from 0 to ${f.m(Xw)} (5 × the depth).`
     : !(fh >= 0)
-      ? "Enter a height of 0 m or more."
+      ? `Enter a height of 0 ${f.unit} or more.`
       : "";
   const fl = Math.max(0.8, 0.12 * H);
   const fishZ = Number.isFinite(fx) ? zb(fx) - fh - fl * 0.22 : Number.NaN;
@@ -377,7 +377,7 @@ export function lightShadowView(input: LightShadowInput): SectionView {
   g += `<line x1="0" x2="${W}" y1="${top}" y2="${top}" stroke="var(--water)" stroke-width="1.2"/>`;
   g += `<circle cx="${pad}" cy="${top}" r="4" fill="var(--fg)"/>`;
   g += `<text x="${pad + 8}" y="11" font-size="11" fill="var(--muted)">transducer (the flashlight)</text>`;
-  g += `<text x="${W - 4}" y="${Hs - 5}" text-anchor="end" font-family="var(--font-data)" font-size="10" fill="var(--muted)">${f.fmt(H)} m deep · ${f.fmt(Xw)} m across · depth ×${f.num(DEPTH_STRETCH, 1)}</text>`;
+  g += `<text x="${W - 4}" y="${Hs - 5}" text-anchor="end" font-family="var(--font-data)" font-size="10" fill="var(--muted)">${f.m(H)} deep · ${f.m(Xw)} across · depth ×${f.num(DEPTH_STRETCH, 1)}</text>`;
 
   // The screen strip: the echo's strength by slant distance.
   const nb = BINS;
@@ -451,7 +451,7 @@ export function lightShadowView(input: LightShadowInput): SectionView {
       tick((sa + sb2) / 2, "fish shadow", 2);
     }
   }
-  sg += `<text x="${W - pad}" y="90" text-anchor="end" font-family="var(--font-data)" font-size="10" fill="var(--muted)">0 → ${f.fmt(R)} m from the transducer</text>`;
+  sg += `<text x="${W - pad}" y="90" text-anchor="end" font-family="var(--font-data)" font-size="10" fill="var(--muted)">0 → ${f.m(R)} from the transducer</text>`;
 
   // The results.
   if (fish) {
@@ -462,28 +462,28 @@ export function lightShadowView(input: LightShadowInput): SectionView {
         "Fish",
         `outside the beam, or hidden behind the bottom: no echo, no shadow${
           Number.isFinite(lit0) && fx > lit0
-            ? `. This beam reaches the bottom only out to ${f.fmt(lit0)} m; move the fish closer`
+            ? `. This beam reaches the bottom only out to ${f.m(lit0)}; move the fish closer`
             : ""
         }`,
       ]);
     } else {
       res.push([
         "Fish echo on the screen",
-        `${f.fmt(tf)} m from the transducer (really ${f.fmt(fx)} m out, ${f.fmt(fh)} m above the bottom)`,
+        `${f.m(tf)} from the transducer (really ${f.m(fx)} out, ${f.m(fh)} above the bottom)`,
       ]);
       const fs = runs(B, cls, "fish", H);
       if (fs.length) {
         res.push([
           "Its shadow on the bottom",
-          `${fs.map((r) => `${f.fmt(r[0])} to ${f.fmt(r[1])} m out`).join(", ")} (${f.fmt(
+          `${fs.map((r) => `${f.len(r[0])} to ${f.m(r[1])} out`).join(", ")} (${f.m(
             fs.reduce((s2, r) => s2 + r[1] - r[0], 0),
-          )} m long)`,
+          )} long)`,
         ]);
       }
       if (Number.isFinite(sa)) {
         res.push([
           "Shadow on the screen",
-          `${f.fmt(sa)} to ${f.fmt(sb2)} m; the gap after the fish echo is ${f.fmt(sa - tf)} m`,
+          `${f.len(sa)} to ${f.m(sb2)}; the gap after the fish echo is ${f.m(sa - tf)}`,
         ]);
       } else {
         res.push([
@@ -497,7 +497,7 @@ export function lightShadowView(input: LightShadowInput): SectionView {
   if (ts.length) {
     res.push([
       "Bottom hidden by the bottom itself",
-      `${ts.map((r) => `${f.fmt(r[0])} to ${f.fmt(r[1])} m out`).join(", ")} (black on the screen)`,
+      `${ts.map((r) => `${f.len(r[0])} to ${f.m(r[1])} out`).join(", ")} (black on the screen)`,
     ]);
   } else {
     res.push([
@@ -507,10 +507,7 @@ export function lightShadowView(input: LightShadowInput): SectionView {
   }
   const li = runs(B, cls, "lit", H);
   if (li.length) {
-    res.push([
-      "Bottom lit",
-      `from ${f.fmt(at(li, 0)[0])} to ${f.fmt(at(li, li.length - 1)[1])} m out`,
-    ]);
+    res.push(["Bottom lit", `from ${f.len(at(li, 0)[0])} to ${f.m(at(li, li.length - 1)[1])} out`]);
   }
   return {
     "ls-err": shownIn(e),

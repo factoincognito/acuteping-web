@@ -14,49 +14,78 @@ import {
 // What the page saves and what it loads again: the storage key, the fields and
 // the view state stay those of the earlier page, so a state it saved still loads.
 
-test("saves every field and the view state under the earlier page's key", async ({ page }) => {
-  await page.goto("/");
-  await settled(page);
-  const keys = await page.evaluate(() => Object.keys(localStorage));
-  expect(keys).toEqual([STORAGE_KEY]);
-  const state = await saved(page);
-  expect(Object.keys(state)).toEqual(["v", "ui"]);
-  // Every field of the page is saved, in the order of the page: a tick box as true or false.
-  const fields = recording("defaults", "light").scenario.fields;
-  expect(state.v).toEqual(fields);
-  expect(Object.keys(state.v)).toEqual(Object.keys(fields));
-  const onPage = await page
-    .locator("[data-save]")
-    .evaluateAll((els) =>
-      els.map((el) => [
-        el.id,
-        (el as HTMLInputElement).type === "checkbox"
-          ? (el as HTMLInputElement).checked
-          : (el as HTMLInputElement).value,
-      ]),
-    );
-  expect(Object.fromEntries(onPage)).toEqual(fields);
-  expect(Object.keys(state.ui)).toEqual([
-    "open",
-    "lsB",
-    "lsA",
-    "ssMode",
-    "ssf",
-    "f2d",
-    "fds",
-    "db",
-    "relDepth",
-    "errOn",
-    "behind",
-    "fp",
-    "sub",
-  ]);
-  // As the earlier page saved it, but for the cards that are noted as open (see `withoutOpenCards`).
-  const recorded = recording("defaults", "light").scenario.ui;
-  expect(withoutOpenCards(state.ui)).toEqual(withoutOpenCards(recorded));
-  expect(Object.keys(recorded.sub as object)).toEqual(
-    expect.arrayContaining(Object.keys(state.ui.sub as object)),
-  );
+/**
+ * The fields of a state the earlier page saved, with the fields the page has
+ * added: the system of units, in Settings just before the depth, and the three
+ * of the boat and rod reach, in SideScan just after the distance on screen.
+ */
+function withUnits(recorded: Record<string, string | boolean>): Record<string, string | boolean> {
+  const fields: Record<string, string | boolean> = {};
+  for (const [id, value] of Object.entries(recorded)) {
+    if (id === "dep") fields.units = "metric";
+    fields[id] = value;
+    if (id === "ssR") Object.assign(fields, { rbw: "3", rof: "1", rrod: "2.74" });
+  }
+  return fields;
+}
+
+/** The cards of the page that the earlier page did not have. */
+const NEW_CARDS = ["hero-ss", "reach-h", "dock-h"];
+
+test.describe("a visitor with nothing saved", () => {
+  test.use({ firstVisit: true });
+
+  test("saves every field and the view state under the earlier page's key", async ({ page }) => {
+    await page.goto("/");
+    await settled(page);
+    const keys = await page.evaluate(() => Object.keys(localStorage));
+    expect(keys).toEqual([STORAGE_KEY]);
+    const state = await saved(page);
+    expect(Object.keys(state)).toEqual(["v", "ui"]);
+    // Every field of the page is saved, in the order of the page: a tick box as true or false.
+    const fields = withUnits(recording("defaults", "light").scenario.fields);
+    expect(state.v).toEqual(fields);
+    expect(Object.keys(state.v)).toEqual(Object.keys(fields));
+    const onPage = await page
+      .locator("[data-save]")
+      .evaluateAll((els) =>
+        els.map((el) => [
+          el.id,
+          (el as HTMLInputElement).type === "checkbox"
+            ? (el as HTMLInputElement).checked
+            : (el as HTMLInputElement).value,
+        ]),
+      );
+    expect(Object.fromEntries(onPage)).toEqual(fields);
+    expect(Object.keys(state.ui)).toEqual([
+      "open",
+      "lsB",
+      "lsA",
+      "ssMode",
+      "ssf",
+      "f2d",
+      "fds",
+      "db",
+      "relDepth",
+      "errOn",
+      "behind",
+      "fp",
+      "mode",
+      "pins",
+      "tab",
+      "sub",
+    ]);
+    // The page opens in Quick Boat with the SideScan hero card pinned, and on the Settings tab.
+    expect([state.ui.mode, state.ui.pins, state.ui.tab]).toEqual(["quick", "hero-ss", "set"]);
+    // As the earlier page saved it, but for the cards that are noted as open (see `withoutOpenCards`),
+    // and the view and the pins it did not have.
+    const { mode: _mode, pins: _pins, tab: _tab, ...earlier } = state.ui;
+    const recorded = recording("defaults", "light").scenario.ui;
+    expect(withoutOpenCards(earlier)).toEqual(withoutOpenCards(recorded));
+    // The cards of the earlier page; the hero card of SideScan is one it did not have.
+    const cards = Object.keys(state.ui.sub as object).filter((card) => !NEW_CARDS.includes(card));
+    expect(Object.keys(recorded.sub as object)).toEqual(expect.arrayContaining(cards));
+  });
 });
 
 test("keeps what a visitor set across a reload", async ({ page }) => {
@@ -89,9 +118,11 @@ test("keeps what a visitor set across a reload", async ({ page }) => {
   await expect(page.locator("#sogu")).toHaveValue("kmh");
   await expect(page.locator("#ssR")).toHaveValue("18");
   await expect(page.locator("#frac")).toHaveValue("25");
-  await expect(page.locator("#sec-ss")).toHaveAttribute("open", "");
-  await expect(page.locator("#sec-db")).toHaveAttribute("open", "");
+  // The tab the visitor used last is the one shown.
+  await expect(page.locator("#tab-db")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#sec-at")).toBeHidden();
+  await expect(page.locator("#tab-at")).toBeHidden();
+  await openSection(page, "ss");
   await expect(page.locator('#ssmode button[data-v="susp"]')).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -100,6 +131,7 @@ test("keeps what a visitor set across a reload", async ({ page }) => {
   await expect(page.locator("#bottom-tool")).toBeHidden();
   await expect(page.locator("#err-chips button").nth(1)).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator('details[data-sub="sim-h"]')).not.toHaveAttribute("open", "");
+  await openSection(page, "db");
   await expect(page.locator('#dbt button[data-v="vs"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#frac-l")).toHaveText("Echo's distance from the right edge");
   // The names of the brand that was chosen, and the angles of its transducers.
@@ -198,15 +230,18 @@ test("saves a card that is closed at once, without waiting for a new drawing", a
   await page.reload();
   await settled(page);
   await expect(page.locator('details[data-sub="cond-h"]')).not.toHaveAttribute("open", "");
-  // The same for a section.
-  await page.locator("#sec-set > summary .st").click();
-  await expect.poll(async () => (await saved(page)).ui.open).toMatchObject({ set: false });
+  // The same for the tab that is shown.
+  await openSection(page, "ss");
+  await expect.poll(async () => (await saved(page)).ui.tab).toBe("ss");
+  await page.reload();
+  await settled(page);
+  await expect(page.locator("#tab-ss")).toHaveAttribute("aria-selected", "true");
 });
 
-// Legacy writes the open sections only where a section opens or closes (line 1977), the closed cards
-// where a card does (1897) and the depths of the error graph where one is pressed (1833): a beam,
-// a stepper and Reset angles (lines 1861, 1942 and 1955) leave all three as they are.
-test("a beam, a stepper and Reset angles keep the open sections, the closed cards and the hidden depths across a reload", async ({
+// Legacy writes the closed cards where a card closes (1897) and the depths of the error graph where
+// one is pressed (1833): a beam, a stepper and Reset angles (lines 1861, 1942 and 1955) leave both
+// as they are, and the tab that was shown.
+test("a beam, a stepper and Reset angles keep the tab, the closed cards and the hidden depths across a reload", async ({
   page,
 }) => {
   await page.goto("/");
@@ -224,16 +259,14 @@ test("a beam, a stepper and Reset angles keep the open sections, the closed card
   await settled(page);
   await page.locator('#allb-chips .tog[data-bid="cone0"]').click();
   await settled(page);
-  await page.locator('.stepper button[data-for="dep"]:last-child').click();
+  await page.locator('#sec-set .stepper button[data-for="dep"]:last-child').click();
   await settled(page);
   await page.reload();
   await settled(page);
-  for (const section of ["set", "ss", "cmp"]) {
-    await expect(
-      page.locator(`#sec-${section}`),
-      `the section ${section} is still open`,
-    ).toHaveAttribute("open", "");
-  }
+  await expect(page.locator("#tab-cmp"), "the tab is still the one shown").toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await expect(card, "the closed card is still closed").not.toHaveAttribute("open", "");
   expect(await pressed(), "the depths of the error graph").toEqual(hidden);
 });
@@ -242,24 +275,41 @@ test("loads a state the earlier page saved, and saves it back unchanged", async 
   const { scenario } = recording("saved-by-page", "light");
   const seed = scenario.seed;
   if (!seed) throw new Error("the recording has no saved state");
-  await gotoWith(page, seed);
+  // The earlier page had no view; the state is shown in Full Lab, where its sections are.
+  // The hero card and the cards of the reach and the dock test are cards the earlier page did not
+  // have: the state gives them as open, so that what the page saves does not depend on when the page
+  // notes them as open.
+  const sub = { ...(seed.ui.sub as object), "hero-ss": true, "reach-h": true, "dock-h": true };
+  await gotoWith(page, { ...seed, ui: { ...seed.ui, sub, mode: "lab" } });
   for (const [id, value] of Object.entries(scenario.fields)) {
     const field = page.locator(`[id="${id}"]`);
     if (typeof value === "boolean") expect(await field.isChecked(), id).toBe(value);
     else await expect(field, id).toHaveValue(value);
   }
-  await expect(page.locator("#sec-set")).toHaveAttribute("open", "");
-  await expect(page.locator("#sec-ss")).toHaveAttribute("open", "");
-  await expect(page.locator("#sec-db")).toHaveAttribute("open", "");
-  await expect(page.locator("#sec-vs")).not.toHaveAttribute("open", "");
+  await expect(page.locator("#tab-set")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator('details[data-sub="sim-h"]')).not.toHaveAttribute("open", "");
+  await openSection(page, "ss");
   await expect(page.locator("#susp-tool")).toBeVisible();
-  await expect(page.locator('#dbt button[data-v="vs"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#out-x")).toHaveText("16.4 m");
+  await openSection(page, "db");
+  await expect(page.locator('#dbt button[data-v="vs"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#db-out")).toHaveText("2.8 m back");
   // The state the page saves after loading is the state it was given, key for key.
-  expect(await savedText(page)).toBe(JSON.stringify(seed));
-  expect((await saved(page)).ui).toEqual(scenario.ui);
+  // The earlier page saved no system of units, no view, no pins and no tab: the page adds its metric choice
+  // after the last field, the view in front of the rest (as the helper writes it), then the pins and the tab (the one the test showed last).
+  const expectedState = {
+    ...seed,
+    v: { ...seed.v, units: "metric", rbw: "3", rof: "1", rrod: "2.74" },
+    ui: { mode: "lab", ...seed.ui, sub, pins: "hero-ss", tab: "db" },
+  };
+  expect(await savedText(page)).toBe(JSON.stringify(expectedState));
+  const { mode: _mode, pins: _pins, tab: _tab, ...earlier } = (await saved(page)).ui;
+  const cards = Object.fromEntries(
+    Object.entries(earlier.sub as Record<string, boolean>).filter(
+      ([card]) => !NEW_CARDS.includes(card),
+    ),
+  );
+  expect({ ...earlier, sub: cards }).toEqual(scenario.ui);
 });
 
 test("starts from the defaults when what is saved is no state", async ({ page }) => {
@@ -267,7 +317,7 @@ test("starts from the defaults when what is saved is no state", async ({ page })
   await expect(page.locator("#dep")).toHaveValue("10");
   await expect(page.locator("#sec-set")).toHaveAttribute("open", "");
   await expect(page.locator("#ctx-ls")).toContainText("Depth 10.0 m");
-  expect((await saved(page)).v).toEqual(recording("defaults", "light").scenario.fields);
+  expect((await saved(page)).v).toEqual(withUnits(recording("defaults", "light").scenario.fields));
 });
 
 test("leaves a saved field that is empty at the value of the markup", async ({ page }) => {

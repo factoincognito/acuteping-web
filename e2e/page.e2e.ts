@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import {
+  eachSection,
   expect,
   gotoAllOpen,
+  openSection,
   recording,
-  SECTIONS,
   settled,
   sidewaysOverflow,
   test,
@@ -11,6 +12,9 @@ import {
 
 // The page as a whole: its wrapper, its style and its width with everything open.
 // Runs at phone and desktop width, in light and dark mode (see playwright.config.ts).
+
+// Full Lab shows one section at a time: the tests of its width look at each, shown by its tab.
+test.use({ realTabs: true });
 
 test("has the title of the project, the heading of the calculator and the licence in its footer", async ({
   page,
@@ -117,26 +121,38 @@ test("uses the fonts the style names, without a web font", async ({ page }) => {
 
 test("stays inside the viewport with every section and card open", async ({ page }) => {
   await gotoAllOpen(page);
-  for (const section of SECTIONS) {
+  // Each section is shown by its tab, and is always open.
+  await eachSection(page, async (section) => {
     await expect(page.locator(`#sec-${section}`)).toHaveAttribute("open", "");
-  }
-  // The beams of the live sonar are drawn a moment after the section.
-  await expect(page.locator("#bvF-t")).not.toBeEmpty();
-  await settled(page);
-  expect(await sidewaysOverflow(page), "page scrolls sideways").toBeLessThanOrEqual(0);
+    if (section === "at") {
+      // The beams of the live sonar are drawn a moment after the section.
+      await expect(page.locator("#bvF-t")).not.toBeEmpty();
+    }
+    await settled(page);
+    expect(await sidewaysOverflow(page), `page scrolls sideways in ${section}`).toBeLessThanOrEqual(
+      0,
+    );
+  });
 });
 
 test("stays inside the viewport with the beam angles and the beam choices open", async ({
   page,
 }) => {
   await gotoAllOpen(page);
+  await openSection(page, "set");
   await page.locator('details[data-sub="ang-h"] > summary').click();
   await page.locator("#ang-dlg .dlg-ok").click();
   await expect(page.locator('details[data-sub="ang-h"]')).toHaveAttribute("open", "");
+  await openSection(page, "cmp");
   for (const card of ["behind", "fp", "side", "v3"]) {
     await page.locator(`details[data-sub="${card}"] [data-tosel]`).click();
     await expect(page.locator(`details[data-sub="${card}"] [data-inlsel]`)).toBeVisible();
   }
   await settled(page);
-  expect(await sidewaysOverflow(page), "page scrolls sideways").toBeLessThanOrEqual(0);
+  await eachSection(page, async (section) => {
+    await settled(page);
+    expect(await sidewaysOverflow(page), `page scrolls sideways in ${section}`).toBeLessThanOrEqual(
+      0,
+    );
+  });
 });

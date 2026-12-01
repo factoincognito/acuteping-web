@@ -108,9 +108,9 @@ export function fanPoly(d: number, ang: number, th: number): FanFootprint {
  */
 export function ssCover(f: Formatter, xIn: number, xOut: number): string {
   if (xIn < NO_GAP_UNDER) {
-    return `${f.fmt(2 * xOut)} m wide strip of bottom: from under the boat out to ${f.fmt(xOut)} m each side`;
+    return `${f.m(2 * xOut)} wide strip of bottom: from under the boat out to ${f.m(xOut)} each side`;
   }
-  return `2 × ${f.fmt(xOut - xIn)} m of bottom: from ${f.fmt(xIn)} to ${f.fmt(xOut)} m out each side, with a ${f.fmt(2 * xIn)} m gap under the boat`;
+  return `2 × ${f.m(xOut - xIn)} of bottom: from ${f.len(xIn)} to ${f.m(xOut)} out each side, with a ${f.m(2 * xIn)} gap under the boat`;
 }
 
 /**

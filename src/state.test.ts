@@ -37,8 +37,10 @@ const BEHIND =
   '"behind":{"side0":true,"side1":false,"side2":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"down2":true,"live":true,"livel":true}';
 const FP =
   '"fp":{"cone0":true,"cone1":true,"down0":true,"down1":true,"down2":false,"live":false,"livel":false}';
-/** The defaults after `open`, in the order the earlier page sets them. */
-const AFTER_OPEN = `"lsB":"rock","lsA":"low","ssMode":"bottom","ssf":"0","f2d":"0","fds":"0","db":"ss","relDepth":5,${ERR_ON},${BEHIND},${FP}`;
+/** The three defaults of the views of the page, which come after the defaults of the earlier page. */
+const VIEW = '"mode":"quick","pins":"hero-ss","tab":"set"';
+/** The defaults after `open`: those of the earlier page in its order, then the three of the views. */
+const AFTER_OPEN = `"lsB":"rock","lsA":"low","ssMode":"bottom","ssf":"0","f2d":"0","fds":"0","db":"ss","relDepth":5,${ERR_ON},${BEHIND},${FP},${VIEW}`;
 const DEFAULT_STATE = `{"v":{},"ui":{"open":{"set":true},${AFTER_OPEN},"sub":{}}}`;
 
 describe("the storage key and the defaults", () => {
@@ -79,6 +81,9 @@ describe("the storage key and the defaults", () => {
         live: false,
         livel: false,
       },
+      mode: "quick",
+      pins: "hero-ss",
+      tab: "set",
     });
   });
 });
@@ -136,8 +141,22 @@ describe("loadState: a saved state", () => {
     const saved =
       '{"v":{"dep":"12"},"ui":{"open":{"ls":true},"errOn":{"3":false},"relDepth":10,"behind":"x","lsB":null,"fp":{"cone0":false,"extra":true},"ssf":"2","sub":{"sim-h":false}}}';
     expect(JSON.stringify(loadState(storageWith(saved)))).toBe(
-      `{"v":{"dep":"12"},"ui":{"open":{"ls":true,"set":true},"errOn":{"1":true,"3":false,"5":true,"8":true,"10":true},"relDepth":10,${BEHIND},"lsB":null,"fp":{"cone0":false,"extra":true,"cone1":true,"down0":true,"down1":true,"down2":false,"live":false,"livel":false},"ssf":"2","sub":{"sim-h":false},"lsA":"low","ssMode":"bottom","f2d":"0","fds":"0","db":"ss"}}`,
+      `{"v":{"dep":"12"},"ui":{"open":{"ls":true,"set":true},"errOn":{"1":true,"3":false,"5":true,"8":true,"10":true},"relDepth":10,${BEHIND},"lsB":null,"fp":{"cone0":false,"extra":true,"cone1":true,"down0":true,"down1":true,"down2":false,"live":false,"livel":false},"ssf":"2","sub":{"sim-h":false},"lsA":"low","ssMode":"bottom","f2d":"0","fds":"0","db":"ss",${VIEW}}}`,
     );
+  });
+
+  it("keeps the tab that is saved, and opens a first visitor on Settings", () => {
+    expect(loadState(storageWith('{"v":{},"ui":{"tab":"ss"}}')).ui.tab).toBe("ss");
+    expect(loadState(storageWith('{"v":{},"ui":{}}')).ui.tab).toBe("set");
+  });
+
+  it("keeps the view and the pins that are saved, and a visitor who pinned nothing", () => {
+    const state = loadState(storageWith('{"v":{},"ui":{"mode":"lab","pins":""}}'));
+    expect(state.ui.mode).toBe("lab");
+    expect(state.ui.pins).toBe("");
+    const other = loadState(storageWith('{"v":{},"ui":{"pins":"err-h,in-h"}}'));
+    expect(other.ui.pins).toBe("err-h,in-h");
+    expect(other.ui.mode).toBe("quick");
   });
 
   it("keeps Settings closed when it was saved closed", () => {
@@ -172,14 +191,23 @@ describe("loadState: a saved state", () => {
   it("loads a state the earlier page saved exactly as it was saved", () => {
     const { seed, ui } = savedByPage.scenario;
     const state = loadState(storageWith(JSON.stringify(seed)));
-    expect(JSON.stringify(state)).toBe(JSON.stringify(seed));
+    // The page adds the view and the pins, which the earlier page did not save; all else is as saved.
+    const { mode, pins, tab, ...earlier } = state.ui;
+    expect({ ...state, ui: earlier }).toEqual(seed);
+    expect([mode, pins, tab]).toEqual(["quick", "hero-ss", "set"]);
     // What the recording says the earlier page had as `ui` after it loaded this state.
-    expect(state.ui).toEqual(ui);
+    expect(earlier).toEqual(ui);
   });
 
   it("starts a first visitor with what the recording of the earlier page shows", () => {
     expect(defaults.scenario.seed).toBeNull();
-    const { sub: _sub, ...fromDefaults } = loadState(storageWith(null)).ui;
+    const {
+      sub: _sub,
+      mode: _mode,
+      pins: _pins,
+      tab: _tab,
+      ...fromDefaults
+    } = loadState(storageWith(null)).ui;
     // The recording also holds the keys the chips and the cards add later.
     expect(defaults.scenario.ui).toMatchObject(fromDefaults);
   });
@@ -204,7 +232,7 @@ describe("loadState: a corrupted saved state starts from the defaults", () => {
   const SAVED_V = '{"dep":"12","eq-at":false}';
   const SAVED_UI = '{"open":{"set":false,"ss":true},"db":"vs"}';
   /** What `SAVED_UI` loads as: what is saved, then the defaults it lacks. */
-  const LOADED_UI = `{"open":{"set":false,"ss":true},"db":"vs","lsB":"rock","lsA":"low","ssMode":"bottom","ssf":"0","f2d":"0","fds":"0","relDepth":5,${ERR_ON},${BEHIND},${FP},"sub":{}}`;
+  const LOADED_UI = `{"open":{"set":false,"ss":true},"db":"vs","lsB":"rock","lsA":"low","ssMode":"bottom","ssf":"0","f2d":"0","fds":"0","relDepth":5,${ERR_ON},${BEHIND},${FP},${VIEW},"sub":{}}`;
   const DEFAULT_UI = `{"open":{"set":true},${AFTER_OPEN},"sub":{}}`;
 
   it("loads the valid state these tests damage as it is saved", () => {

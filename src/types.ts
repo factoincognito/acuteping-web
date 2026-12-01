@@ -10,13 +10,32 @@
  * builds one from a locale; the shell passes the visitor's.
  */
 export interface Formatter {
+  /** The system of units the page shows lengths in. */
+  readonly system: UnitSystem;
+  /** The name of its unit of length: `m` or `ft`. */
+  readonly unit: string;
   /** `n` with exactly `digits` decimals and no grouping. */
   num(n: number, digits: number): string;
   /** A value as the page shows it: two decimals under 1, one from 1, a dash when it is not finite. */
   fmt(v: number): string;
-  /** A distance in metres with its unit: as `fmt` under 1000 m, a grouped whole number from there. */
+  /** A length in metres as the unit of the system counts it; metres are returned as they are. */
+  shown(metres: number): number;
+  /** A length in the unit of the system, in metres; metres are returned as they are. */
+  metres(shown: number): number;
+  /** A length in metres as `fmt` shows it in the unit of the system, without the unit. */
+  len(metres: number): string;
+  /** A length in metres as `len` shows it, with the unit of the system. */
+  m(metres: number): string;
+  /** A length in metres in the unit of the system with exactly `digits` decimals, without the unit. */
+  lenNum(metres: number, digits: number): string;
+  /** A length in metres as `lenNum` shows it, with the unit of the system. */
+  mNum(metres: number, digits: number): string;
+  /** A distance in metres with its unit: as `m` under 1000 m (or its feet), a grouped whole number from there. */
   dist(v: number): string;
 }
+
+/** The two systems of units: metres with knots or km/h, and feet with miles per hour or knots. */
+export type UnitSystem = "metric" | "imperial";
 
 /** The border style of a beam's line sample. */
 export type LineStyle = "solid" | "dotted" | "double" | "dashed";
@@ -56,6 +75,12 @@ export interface UiState {
   behind: Record<string, boolean>;
   /** The beams drawn in the footprints view, by beam. */
   fp: Record<string, boolean>;
+  /** The view of the page: `quick` for Quick Boat, `lab` for Full Lab. */
+  mode: string;
+  /** The panels pinned to Quick Boat, by panel, in the order pinned, as one text with commas. */
+  pins: string;
+  /** The tab of Full Lab that is shown, by section. */
+  tab: string;
   /** The cards inside the sections that are open, by card. */
   sub: Record<string, boolean>;
 }

@@ -17,12 +17,46 @@ export interface Saved {
 }
 
 /**
+ * What a visitor has saved when the test has not said otherwise: the page in
+ * Full Lab, where the sections are. A page with nothing saved opens in Quick
+ * Boat; a test of that sets `firstVisit`.
+ */
+export const LAB_SEED = '{"v":{},"ui":{"mode":"lab"}}';
+
+/**
  * Every test of the page runs with this: it fails on a console error, on an
  * uncaught error and on a request for anything but the page's own document.
  */
-export const test = base.extend<{ watched: undefined }>({
+export const test = base.extend<{
+  watched: undefined;
+  firstVisit: boolean;
+  realTabs: boolean;
+}>({
+  firstVisit: [false, { option: true }],
+  // Full Lab shows one section at a time. The tests of the sections were written when every
+  // section was on screen; they run with the sections of the other tabs shown (what is drawn is
+  // still only the section of the current tab, which `openSection` chooses), so that they go on
+  // checking what they check. `tabs.e2e.ts` and the layout tests run with the tabs as a visitor has them.
+  realTabs: [false, { option: true }],
   watched: [
-    async ({ page, baseURL }, use) => {
+    async ({ page, baseURL, firstVisit, realTabs }, use) => {
+      if (!realTabs) {
+        await page.addInitScript(() => {
+          document.addEventListener("DOMContentLoaded", () => {
+            const style = document.createElement("style");
+            style.textContent = "#lab details.sec.off:not([hidden]) { display: block !important; }";
+            document.head.append(style);
+          });
+        });
+      }
+      if (!firstVisit) {
+        await page.addInitScript(
+          ([key, value]) => {
+            if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+          },
+          [STORAGE_KEY, LAB_SEED] as const,
+        );
+      }
       const problems: string[] = [];
       const requested = new Set<string>();
       page.on("console", (message) => {
@@ -50,14 +84,36 @@ export async function settled(page: Page): Promise<void> {
   );
 }
 
-/** Opens a section the way a visitor does, by its title, unless it is open. */
+/**
+ * Shows a section the way a visitor does, by its tab, unless it is the one shown. Full Lab
+ * shows one section at a time, always open; the others are hidden until their tab is chosen.
+ */
 export async function openSection(page: Page, section: Section): Promise<void> {
-  const details = page.locator(`#sec-${section}`);
-  if (!(await details.evaluate((el) => (el as HTMLDetailsElement).open))) {
-    await details.locator("> summary .st").click();
-  }
-  await expect(details).toHaveAttribute("open", "");
+  const tab = page.locator(`#tab-${section}`);
+  if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(`#sec-${section}`)).toBeVisible();
   await settled(page);
+}
+
+/** The sections whose tabs are shown, in the order of the tabs. */
+export async function shownSections(page: Page): Promise<Section[]> {
+  return page
+    .locator("#tabs [data-tab]:not([hidden])")
+    .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("data-tab") as string))
+    .then((keys) => keys as Section[]);
+}
+
+/** Calls `check` with each of the sections, one after the other, each shown by its tab. */
+export async function eachSection(
+  page: Page,
+  check: (section: Section) => Promise<void>,
+  only?: readonly Section[],
+): Promise<void> {
+  for (const section of only ?? (await shownSections(page))) {
+    await openSection(page, section);
+    await check(section);
+  }
 }
 
 /** The state the page has saved. */
@@ -81,13 +137,24 @@ export async function savedText(page: Page): Promise<string | null> {
   return page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY);
 }
 
-/** Loads the page as a visitor who has `state` saved. */
-export async function gotoWith(page: Page, state: unknown): Promise<void> {
+/** Loads the page as a visitor who has `state` saved (over the Full Lab a test starts in). */
+export async function gotoWith(
+  page: Page,
+  state: unknown,
+  options: { keepView?: boolean } = {},
+): Promise<void> {
+  let value = typeof state === "string" ? state : JSON.stringify(state);
+  if (!options.keepView && typeof state === "object" && state !== null) {
+    // A state that does not say which view it is in is shown in Full Lab, where the sections are.
+    const { ui, ...rest } = state as { ui?: Record<string, unknown> };
+    value = JSON.stringify({ ...rest, ui: { mode: "lab", ...ui } });
+  }
   await page.addInitScript(
-    ([key, value]) => {
-      if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+    ([key, text, seed]) => {
+      const now = localStorage.getItem(key);
+      if (now === null || now === seed) localStorage.setItem(key, text);
     },
-    [STORAGE_KEY, typeof state === "string" ? state : JSON.stringify(state)] as const,
+    [STORAGE_KEY, value, LAB_SEED] as const,
   );
   await page.goto("/");
   await settled(page);

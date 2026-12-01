@@ -1,4 +1,4 @@
-import { expect, openSection, picture, SECTIONS, saved, settled, test } from "./helpers";
+import { expect, openSection, picture, saved, settled, test } from "./helpers";
 
 // Each section opens and renders, for a first visitor: the defaults of the page
 // (a Lowrance transducer with ActiveTarget 2, 10 m deep, 2 kn).
@@ -6,16 +6,6 @@ import { expect, openSection, picture, SECTIONS, saved, settled, test } from "./
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
   await settled(page);
-});
-
-test("starts with Settings open and the other sections closed", async ({ page }) => {
-  for (const section of SECTIONS) {
-    const open = await page
-      .locator(`#sec-${section}`)
-      .evaluate((el) => (el as HTMLDetailsElement).open);
-    expect(open, section).toBe(section === "set");
-  }
-  expect((await saved(page)).ui.open).toEqual({ set: true });
 });
 
 test("Settings lists the transducers, the angles of the chosen one and a help button for each setting", async ({
@@ -113,8 +103,8 @@ test("SideScan reads a distance, a shadow and the beam, and draws its graphs and
   await expect(page.locator("#ctx-ss")).toContainText("Depth 10.0 m");
   await expect(page.locator("#ctx-ss")).toContainText("Fans 85° / 36°");
   await expect(page.locator("#out-x")).toHaveText("17.3 m");
-  await expect(page.locator("#c1")).toHaveText("20.0 m (2.7 too far)");
-  await expect(page.locator("#c2")).toHaveText("10.0 m (7.3 too short)");
+  await expect(page.locator("#compare #c1")).toHaveText("20.0 m (2.7 too far)");
+  await expect(page.locator("#compare #c2")).toHaveText("10.0 m (7.3 too short)");
   await expect(page.locator("#sketch > *")).not.toHaveCount(0);
   await expect(page.locator("#bottom-tool")).toBeVisible();
   await expect(page.locator("#susp-tool")).toBeHidden();
@@ -257,12 +247,4 @@ test("The math shows the formulas of the sonars that are ticked", async ({ page 
   await settled(page);
   await expect(page.locator("#m-at")).toBeHidden();
   await expect(page.locator("#m-ss")).toBeVisible();
-});
-
-test("a section that is closed again is saved as closed", async ({ page }) => {
-  await openSection(page, "db");
-  expect((await saved(page)).ui.open).toEqual({ set: true, db: true });
-  await page.locator("#sec-db > summary .st").click();
-  await expect(page.locator("#sec-db")).not.toHaveAttribute("open", "");
-  await expect.poll(async () => (await saved(page)).ui.open).toEqual({ set: true, db: false });
 });

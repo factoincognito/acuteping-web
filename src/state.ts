@@ -5,6 +5,8 @@
  * passes an object whose `getItem` and `setItem` call it, so that a storage
  * that cannot even be reached fails inside the calls, where it is caught.
  */
+import { FIRST_TAB } from "./labtabs";
+import { DEFAULT_MODE, FIRST_PINS } from "./quickboat";
 import type { FieldRestore, SavedField, SavedState, StateStorage, UiState } from "./types";
 
 /** The storage key of the earlier page, kept so that what a visitor saved with it still loads. */
@@ -12,7 +14,8 @@ export const STORAGE_KEY = "sonar-geometry";
 
 /**
  * The view state of a first visitor, in the order the earlier page sets it
- * (lines 34 to 40). `ui.sub` is not among them: it has a rule of its own, see
+ * (lines 34 to 40), then the view of the page and the panels pinned to it.
+ * `ui.sub` is not among them: it has a rule of its own, see
  * `loadState`.
  */
 export const UI_DEFAULTS: Readonly<Omit<UiState, "sub">> = {
@@ -47,6 +50,9 @@ export const UI_DEFAULTS: Readonly<Omit<UiState, "sub">> = {
     live: false,
     livel: false,
   },
+  mode: DEFAULT_MODE,
+  pins: FIRST_PINS,
+  tab: FIRST_TAB,
 };
 
 /** What was read from the storage, before anything is known about its shape. */

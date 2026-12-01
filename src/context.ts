@@ -6,7 +6,7 @@
  * `SectionView` by element id. The clicks on the buttons stay with the shell.
  */
 import { degList } from "./format";
-import { KNOTS } from "./settings";
+import { speedLabel } from "./settings";
 import type {
   Cone,
   Equipment,
@@ -42,10 +42,6 @@ interface ContextInput {
   readonly fmt: Formatter;
 }
 
-/** How the units of speed are shown. */
-const SHOWN_KNOTS = "kn";
-const SHOWN_KMH = "km/h";
-
 /** The button that ends every context line and takes the visitor to Settings. */
 const TO_SETTINGS =
   '<button type="button" class="linkbtn" data-goto="1">Change in Settings</button>';
@@ -64,17 +60,14 @@ function shown(label: string, value: string): string {
  * the formatter writes it, also when it is no number.
  */
 export function contextView({ settings: a, eq, names, fmt }: ContextInput): SectionView {
-  const dep = shown("Depth", `${fmt.fmt(a.dep)} m`);
-  const sog = shown("SOG", `${fmt.fmt(a.sog)} ${a.sogu === KNOTS ? SHOWN_KNOTS : SHOWN_KMH}`);
-  const sideRange = shown(`${names.side} range`, `${fmt.fmt(a.ssr)} m`);
-  const liveRange = shown(`${names.live} range`, `${fmt.fmt(a.atr)} m`);
+  const dep = shown("Depth", `${fmt.m(a.dep)}`);
+  const sog = shown("SOG", `${fmt.fmt(a.sog)} ${speedLabel(a.sogu)}`);
+  const sideRange = shown(`${names.side} range`, `${fmt.m(a.ssr)}`);
+  const liveRange = shown(`${names.live} range`, `${fmt.m(a.atr)}`);
   return {
     "ctx-ss": {
       html:
-        dep +
-        shown("Range", `${fmt.fmt(a.ssr)} m`) +
-        shown("Fans", degList(fmt, a.side)) +
-        TO_SETTINGS,
+        dep + shown("Range", `${fmt.m(a.ssr)}`) + shown("Fans", degList(fmt, a.side)) + TO_SETTINGS,
     },
     "ctx-vs": {
       html:
@@ -87,8 +80,8 @@ export function contextView({ settings: a, eq, names, fmt }: ContextInput): Sect
     "ctx-at": {
       html:
         dep +
-        shown("Transducer", `${fmt.fmt(a.zt)} m down`) +
-        shown("Range", `${fmt.fmt(a.atr)} m`) +
+        shown("Transducer", `${fmt.m(a.zt)} down`) +
+        shown("Range", `${fmt.m(a.atr)}`) +
         shown("Slice", `${fmt.num(a.atw, 0)}° × ${fmt.num(a.att, 0)}°`) +
         TO_SETTINGS,
     },

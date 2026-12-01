@@ -45,18 +45,39 @@ import { CANVAS_2D, CANVAS_DS, coverageView, paintScreen2d, paintScreenDs } from
 import { dataRowAt, dataRows, dataView, dialogTop, disputeView } from "./datacards";
 import { createFormatter } from "./format";
 import { figureHelpView, hasHelp, settingHelpView } from "./help";
+import { FIRST_TAB, nextTab, setupLine, tabOf } from "./labtabs";
 import { lightShadowView } from "./lightshadow";
+import { mythView } from "./myth";
+import {
+  isLongProse,
+  type Mode,
+  modeOf,
+  pinnedText,
+  pinsOf,
+  pinsText,
+  withoutPin,
+  withPin,
+} from "./quickboat";
 import {
   checkSettings,
   equipment,
   equipmentView,
   hiddenFor,
   isModified,
+  metresASecond,
   num,
   parseSettings,
   settingsView,
+  speedFromMs,
 } from "./settings";
-import { CANVAS as CANVAS_SIM, ERR_DEPTHS, paintSideScan, sideScanView } from "./sidescan";
+import {
+  CANVAS as CANVAS_SIM,
+  ERR_DEPTHS,
+  errDepthShown,
+  paintSideScan,
+  sideScanView,
+  workedExample,
+} from "./sidescan";
 import { loadState, restoreField, saveState } from "./state";
 import {
   alignOf,
@@ -90,7 +111,19 @@ import type {
   Surface,
   Theme,
   UiState,
+  UnitSystem,
 } from "./types";
+import {
+  DEFAULT_SYSTEM,
+  isSpeedUnit,
+  roundShown,
+  speedChoices,
+  speedUnitFor,
+  stepShown,
+  systemOf,
+  toMetres,
+  toShown,
+} from "./units";
 
 /** What every view and painter of a section reads (the `ViewInput` of docs/SPEC.md 3.2). */
 interface ViewInput {
@@ -112,7 +145,10 @@ const LOCAL_NUMBERS = [
   "fz",
   "lsfx",
   "lsfh",
+  "rbw",
+  "rof",
   "ro",
+  "rrod",
   "rs",
   "s1",
   "s2",
@@ -197,8 +233,11 @@ const theme: Theme = {
   ),
 };
 
-/** The visitor's locale. */
-const fmt = createFormatter(undefined);
+/** The system of units the page shows lengths and speeds in, chosen by the visitor and never by the locale. */
+let system: UnitSystem = DEFAULT_SYSTEM;
+
+/** The visitor's locale, and the unit system. */
+let fmt = createFormatter(undefined, system);
 
 /** The element a view names: by its id, or by its place under the element with an id. */
 function find(key: string): HTMLElement | null {
@@ -347,9 +386,82 @@ function buildLive(): void {
   addQM();
 }
 
+// ---------------------------------------------------------------------------
+// The units
+// ---------------------------------------------------------------------------
+
+/** The fields that hold a length. The model reads them in metres; the page shows them in the chosen system. */
+const LENGTH_FIELDS: ReadonlySet<string> = new Set([
+  "dep",
+  "ssr",
+  "atr",
+  "zt",
+  "lsfx",
+  "lsfh",
+  "ssR",
+  "s1",
+  "s2",
+  "ro",
+  "rs",
+  "z",
+  "x",
+  "zf",
+  "y",
+  "fx",
+  "fz",
+  "fy",
+  "sr",
+  "rbw",
+  "rof",
+  "rrod",
+]);
+
+/**
+ * What a switch wrote into a field: the text, the value it was written from (in
+ * metres or in metres a second), and the text and unit the field had before.
+ * While a field still shows that text (and, for the speed, that unit), the next
+ * switch reads the value from here and writes the text it had before, so that a
+ * switch there and back leaves every field as it was.
+ */
+interface Written {
+  readonly text: string;
+  readonly base: number;
+  readonly unit?: string;
+  readonly fromText: string;
+  readonly fromUnit?: string;
+}
+
+const written = new Map<string, Written>();
+
+/** A number as a field's text: to the places its unit counts, without trailing zeros. */
+function fieldText(value: number, digits: number): string {
+  const text = fmt.num(value, digits);
+  return /[.,]\d+$/.test(text) ? text.replace(/0+$/, "").replace(/[.,]$/, "") : text;
+}
+
+/** The value of a field of length, in metres, as the model reads it; NaN for a text that is no number. */
+function metresOfField(id: string, text: string | undefined): number {
+  const typed = num(text);
+  if (system === "metric" || !LENGTH_FIELDS.has(id) || !Number.isFinite(typed)) return typed;
+  const kept = written.get(id);
+  return kept && kept.text === text ? kept.base : toMetres(system, typed);
+}
+
+/** The text of a field as the model reads it: a length of the imperial page in metres, any other field as it stands. */
+function modelText(id: string, text: string): string {
+  if (system === "metric" || !LENGTH_FIELDS.has(id)) return text;
+  const metres = metresOfField(id, text);
+  return Number.isFinite(metres) ? String(metres) : text;
+}
+
 /** The fields of the page by id, as Settings reads them. */
 function rawFields(): RawFields {
-  return Object.fromEntries(savedFields().map((field) => [field.id, field.value]));
+  return Object.fromEntries(
+    savedFields().map((field) => [
+      field.id,
+      typeof field.value === "string" ? modelText(field.id, field.value) : field.value,
+    ]),
+  );
 }
 
 const settingsNow = (): Settings => parseSettings(rawFields(), preset());
@@ -363,7 +475,7 @@ let scene: Scene3d | null = null;
 /** What the views and painters read, from the page as it stands. */
 function viewInput(): ViewInput {
   const local: Record<string, number | string> = {};
-  for (const id of LOCAL_NUMBERS) local[id] = num(textOf(id));
+  for (const id of LOCAL_NUMBERS) local[id] = metresOfField(id, textOf(id));
   for (const id of LOCAL_CHOICES) {
     const value = textOf(id);
     if (value !== undefined) local[id] = value;
@@ -385,15 +497,88 @@ function applyEq(eq: Equipment): void {
     el.hidden = hiddenFor(eq, el.getAttribute("data-eq") ?? "");
   });
   apply(equipmentView(eq));
+  showTab();
 }
 
 // ---------------------------------------------------------------------------
 // The sections
 // ---------------------------------------------------------------------------
 
+/** What the SideScan hero card shows of the section: each element of the card, and the element it shows. */
+const HERO_MIRRORS: readonly (readonly [string, string])[] = [
+  ["hero-serr", "ss-serr"],
+  ["hero-dep-err", "dep-err"],
+  ["hero-ssr-err", "ssR-err"],
+  ["hero-label", "out-label"],
+  ["hero-x", "out-x"],
+  ["hero-note", "out-note"],
+  ["hero-c1", "c1"],
+  ["hero-c2", "c2"],
+  ["hero-sketch", "sketch"],
+  ["hero-sketch-myth", "sketch-myth"],
+  ["hero-myth-note", "myth-note"],
+  ["hero-err", "err-svg"],
+];
+
+/**
+ * The hero card is a projection of the section: its readouts and pictures are
+ * what the section's own are, and its two boxes are two more views of the
+ * fields of Settings and of Reading, which stay the one place a value is kept.
+ */
+function mirrorHero(): void {
+  for (const [shown, source] of HERO_MIRRORS) {
+    const from = $(source);
+    const to = $(shown);
+    if (!from || !to) continue;
+    // What is copied has no `id`, so no id of the page is ever there twice.
+    if (to.innerHTML !== from.innerHTML) to.innerHTML = from.innerHTML;
+    to.hidden = from.hidden;
+    const label = from.getAttribute("aria-label");
+    if (label !== null && to.getAttribute("aria-label") !== label) {
+      to.setAttribute("aria-label", label);
+    }
+  }
+  // The list of the two readings holds ids of its own, so only whether it is shown is taken over.
+  const heroCompare = $("hero-compare");
+  const compare = $("compare");
+  if (heroCompare && compare) heroCompare.hidden = compare.hidden;
+  for (const [box, field] of [
+    ["hero-dep", "dep"],
+    ["hero-ssr", "ssR"],
+  ] as const) {
+    const to = $(box);
+    const from = $(field);
+    if (isField(to) && isField(from) && document.activeElement !== to) to.value = from.value;
+  }
+}
+
+/** The text of a select's chosen option, or nothing when it has none chosen (the empty value). */
+function chosenText(id: string): string {
+  const select = $(id);
+  if (!(select instanceof HTMLSelectElement) || select.value === "") return "";
+  return select.selectedOptions[0]?.textContent ?? "";
+}
+
+/** The "Your setup" line of Full Lab: the sonars the visitor chose and the depth. */
+function setupView(input: ViewInput): SectionView {
+  const dep = input.settings.dep;
+  return {
+    "setup-text": {
+      text: setupLine({
+        imaging: chosenText("img-p"),
+        second: chosenText("img-s"),
+        live: input.eq.at ? chosenText("live-p") : "",
+        depth: Number.isFinite(dep) && dep > 0 ? fmt.m(dep) : "",
+      }),
+    },
+  };
+}
+
 function renderSS(input: ViewInput): void {
   apply(sideScanView(input));
+  apply(mythView(input));
   paintSideScan(surface(CANVAS_SIM), input);
+  mirrorHero();
 }
 
 function renderVS(input: ViewInput): void {
@@ -420,7 +605,7 @@ function renderAT(input: ViewInput): void {
     for (const mode of beamModes(input.eq)) {
       const canvas = surface(BEAM_CANVAS[mode]);
       const width = canvas.width;
-      paintBeam(mode, canvas, { settings: input.settings, eq: input.eq, theme });
+      paintBeam(mode, canvas, { settings: input.settings, eq: input.eq, theme, fmt });
       apply(beamView(mode, width, { settings: input.settings, eq: input.eq, fmt }));
     }
   }, BEAM_DELAY_MS);
@@ -494,9 +679,102 @@ function schedule(): void {
   });
 }
 
-function isOpen(id: string): boolean {
-  const details = $(id);
-  return details instanceof HTMLDetailsElement && details.open && !details.hidden;
+/**
+ * Whether anything of `el` can be seen: nothing around it is hidden or is a
+ * section that its tab does not show, and no closed card or section around it
+ * holds it as anything but its summary. The
+ * one check the renderers ask, for an open section and for a pinned panel.
+ */
+function isPanelOnScreen(el: Element | null): boolean {
+  for (let node = el; node; node = node.parentElement) {
+    if (node instanceof HTMLElement && (node.hidden || node.classList.contains("off"))) {
+      return false;
+    }
+    const parent = node.parentElement;
+    if (parent instanceof HTMLDetailsElement && !parent.open && node.tagName !== "SUMMARY") {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The panels that can be pinned, by key: the panel, where it belongs, and the section it is from. */
+const pinnable = new Map<string, { panel: Element; home: Comment; from: string }>();
+
+/** Whether a panel of the section `key` is in the Quick Boat stack and on screen. */
+function pinnedOnScreen(key: string): boolean {
+  const stack = $("qb-stack");
+  for (const entry of pinnable.values()) {
+    if (entry.from === key && entry.panel.parentElement === stack && isPanelOnScreen(entry.panel)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether the section `key` has anything on screen: its own body, or a panel of it in the Quick Boat stack. */
+function sectionOnScreen(key: string): boolean {
+  if (isPanelOnScreen($(`sec-${key}`)?.querySelector(":scope > .sec-body") ?? null)) return true;
+  return pinnedOnScreen(key);
+}
+
+/** The messages of a setting a section refuses, by section; they stand outside every panel. */
+const SECTION_MESSAGES: readonly (readonly [string, string])[] = [
+  ["ss", "ss-serr"],
+  ["vs", "vs-serr"],
+  ["at", "at-serr"],
+  ["cmp", "cmp-serr"],
+];
+
+/**
+ * Quick Boat's one notice above the stack: the message of each section that
+ * has a panel in the stack on screen and refuses a setting, once each, without
+ * what the hero card on screen already says; and the way to Settings. The
+ * messages are not in any panel, so a moved panel would leave them behind.
+ */
+function showNotice(): void {
+  const notice = $("qb-notice");
+  if (!notice) return;
+  const shown = new Set<string>();
+  const heroText = $("hero-serr");
+  const hero = pinnable.get("hero-ss")?.panel;
+  if (
+    heroText &&
+    !heroText.hidden &&
+    hero?.parentElement === $("qb-stack") &&
+    isPanelOnScreen(hero)
+  ) {
+    shown.add((heroText.textContent ?? "").trim());
+  }
+  const lines: string[] = [];
+  if (mode === "quick") {
+    for (const [section, id] of SECTION_MESSAGES) {
+      const source = $(id);
+      const text = (source?.textContent ?? "").trim();
+      if (!source || source.hidden || !text || shown.has(text) || !pinnedOnScreen(section))
+        continue;
+      shown.add(text);
+      lines.push(text);
+    }
+  }
+  const key = lines.join("\n");
+  if (notice.getAttribute("data-lines") === key) return;
+  notice.setAttribute("data-lines", key);
+  notice.replaceChildren();
+  notice.hidden = lines.length === 0;
+  if (lines.length === 0) return;
+  for (const text of lines) {
+    const line = document.createElement("p");
+    line.className = "err";
+    line.textContent = text;
+    notice.appendChild(line);
+  }
+  const link = document.createElement("button");
+  link.type = "button";
+  link.className = "linkbtn";
+  link.setAttribute("data-goto", "1");
+  link.textContent = "Change in Settings";
+  notice.appendChild(link);
 }
 
 /** The card a click was in and where it stood, so that the page can be scrolled back to it. */
@@ -504,7 +782,7 @@ let anchor: { el: Element; top: number } | null = null;
 
 function renderAll(): void {
   const input = viewInput();
-  apply(settingsView(checkSettings(input.settings, input.eq)));
+  apply(settingsView(checkSettings(input.settings, input.eq, fmt.unit)));
   each("[data-src]", (line) => {
     const field = $(line.getAttribute("data-src") ?? "");
     if (!field) return;
@@ -514,13 +792,15 @@ function renderAll(): void {
     );
   });
   applyEq(input.eq);
+  apply(setupView(input));
   apply(contextView(input));
-  if (isOpen("sec-ss")) renderSS(input);
-  if (isOpen("sec-vs")) renderVS(input);
-  if (isOpen("sec-at")) renderAT(input);
-  if (isOpen("sec-cmp")) renderCmp(input);
-  if (isOpen("sec-db")) renderDB(input);
-  if (isOpen("sec-ls")) renderLS(input);
+  if (sectionOnScreen("ss")) renderSS(input);
+  if (sectionOnScreen("vs")) renderVS(input);
+  if (sectionOnScreen("at")) renderAT(input);
+  if (sectionOnScreen("cmp")) renderCmp(input);
+  if (sectionOnScreen("db")) renderDB(input);
+  if (sectionOnScreen("ls")) renderLS(input);
+  showNotice();
   if (anchor) {
     const dy = anchor.el.getBoundingClientRect().top - anchor.top;
     if (Math.abs(dy) > 0.5) window.scrollBy(0, dy);
@@ -543,6 +823,10 @@ restore();
 buildImg();
 buildLive();
 restore();
+system = systemOf(textOf("units"));
+readSavedSpeed();
+syncUnits();
+unsavedLengths();
 setNames();
 
 // The 3D view: the pointer turns it, the wheel and the buttons zoom it.
@@ -800,7 +1084,6 @@ document.addEventListener(
       each("details.sub", (card) => {
         if (!(on && card.hasAttribute("data-guard"))) set(card, on);
       });
-      each("details.sec", (section) => set(section, on));
     } else {
       const section = must(target.closest("details.sec"), "section around the button");
       const on = target.getAttribute("data-secall") === "1";
@@ -919,6 +1202,185 @@ document.addEventListener("click", (ev) => {
   if (target) setAllBeams(target.getAttribute("data-setall") === "1");
 });
 
+/** The label of a chip of the error graphs, in the unit of the page. */
+function depthLabel(depth: number): string {
+  return `${errDepthShown(fmt, depth)} ${fmt.unit}`;
+}
+
+/** Writes the chosen system to everything on the page that names a unit or counts in one. */
+function syncUnits(): void {
+  fmt = createFormatter(undefined, system);
+  const select = $("units");
+  if (isField(select)) select.value = system;
+  each("[data-units]", (button) => {
+    button.setAttribute("aria-pressed", String(button.getAttribute("data-units") === system));
+  });
+  for (const id of LENGTH_FIELDS) {
+    const unit = $(id)?.closest(".stepper")?.querySelector(".unit");
+    if (unit) unit.textContent = fmt.unit;
+  }
+  each("[data-len-unit]", (el) => {
+    el.textContent = fmt.unit;
+  });
+  const sogu = $("sogu");
+  if (sogu instanceof HTMLSelectElement) {
+    const offered = speedChoices(system);
+    for (const option of Array.from(sogu.options)) {
+      const hidden = !offered.includes(option.value);
+      option.hidden = hidden;
+      option.disabled = hidden;
+    }
+    if (!offered.includes(sogu.value)) sogu.value = offered[0] ?? sogu.value;
+  }
+  each("[data-len]", (el) => {
+    el.textContent =
+      system === "imperial"
+        ? `${el.getAttribute("data-ft") ?? ""} ${fmt.unit}`
+        : `${el.getAttribute("data-len") ?? ""} ${fmt.unit}`;
+  });
+  // Prose that names a distance in words: "a few meters", "about 10 feet".
+  each("[data-len-word]", (el) => {
+    const words =
+      system === "imperial" ? el.getAttribute("data-ft-word") : el.getAttribute("data-len-word");
+    if (words) el.textContent = words;
+  });
+  const example = workedExample(fmt);
+  apply({
+    "err-svg": { attrs: { "aria-label": example.aria } },
+    "ex-label": { text: example.label },
+    "ex-rows": {
+      html: example.rows
+        .map(([term, value]) => `<div><dt>${term}</dt><dd>${value}</dd></div>`)
+        .join(""),
+    },
+    "ex-math": { text: example.math },
+  });
+  for (const id of ["err-chips", "rel-chips"]) {
+    Array.from($(id)?.children ?? []).forEach((chip, i) => {
+      const depth = ERR_DEPTHS[i];
+      const sq = chip.querySelector(".sq");
+      if (depth !== undefined && sq) chip.innerHTML = `${sq.outerHTML}${depthLabel(depth)}`;
+    });
+  }
+}
+
+/** A speed as a field writes it: to a tenth, without trailing zeros. */
+function speedText(ms: number, unit: string): string {
+  return fieldText(Math.round(speedFromMs(ms, unit) * 10) / 10, 1);
+}
+
+/**
+ * A page that was saved with a speed unit its system does not offer (`imperial`
+ * with km/h, `metric` with mph) reads it as the unit it names: the speed is
+ * converted through m/s into the unit the page of its system selects. A unit
+ * the page does not know gives both fields the values of the markup.
+ */
+function readSavedSpeed(): void {
+  const sog = $("sog");
+  const sogu = $("sogu");
+  if (!(sog instanceof HTMLInputElement) || !(sogu instanceof HTMLSelectElement)) return;
+  if (speedChoices(system).includes(sogu.value)) return;
+  if (!isSpeedUnit(sogu.value)) {
+    sog.value = sog.defaultValue;
+    const first = speedChoices(system)[0] ?? "";
+    sogu.value = Array.from(sogu.options).find((o) => o.defaultSelected)?.value ?? first;
+    return;
+  }
+  const unit = speedUnitFor(system, sogu.value);
+  const typed = num(sog.value);
+  if (Number.isFinite(typed)) sog.value = speedText(metresASecond(typed, sogu.value), unit);
+  sogu.value = unit;
+}
+
+/**
+ * Switches the page to the other system: every field of length and the speed
+ * are written in the new unit, from the value they hold in metres and metres a
+ * second, and everything that names a unit follows. A field that still shows
+ * what the last switch wrote goes back to the text it had before; a field that
+ * holds no number is left as typed.
+ */
+function setSystem(next: UnitSystem): void {
+  if (next === system) {
+    syncUnits();
+    return;
+  }
+  const lengths = new Map<string, { metres: number; text: string; kept: Written | undefined }>();
+  for (const id of LENGTH_FIELDS) {
+    const field = $(id);
+    if (!isField(field)) continue;
+    const kept = written.get(id);
+    const matches = kept !== undefined && kept.text === field.value;
+    lengths.set(id, {
+      metres: matches ? kept.base : metresOfField(id, field.value),
+      text: field.value,
+      kept: matches ? kept : undefined,
+    });
+  }
+  const sog = $("sog");
+  const sogu = $("sogu");
+  const unitWas = isField(sogu) ? sogu.value : "";
+  const speedKept = written.get("sog");
+  const speedMatches =
+    speedKept !== undefined && speedKept.text === textOf("sog") && speedKept.unit === unitWas;
+  const speed = speedMatches ? speedKept.base : settingsNow().ms;
+  system = next;
+  syncUnits();
+  for (const [id, { metres, text: before, kept }] of lengths) {
+    const field = $(id);
+    if (!isField(field)) continue;
+    if (!Number.isFinite(metres)) {
+      written.delete(id);
+      continue;
+    }
+    const text =
+      kept?.fromText ??
+      fieldText(roundShown(system, toShown(system, metres)), system === "imperial" ? 1 : 2);
+    field.value = text;
+    written.set(id, { text, base: metres, fromText: before });
+  }
+  if (isField(sog) && isField(sogu)) {
+    const unit = speedUnitFor(system, unitWas);
+    sogu.value = unit;
+    if (Number.isFinite(speed)) {
+      const text =
+        speedMatches && speedKept.fromUnit === unit ? speedKept.fromText : speedText(speed, unit);
+      const before = { text: sog.value, unit: unitWas };
+      sog.value = text;
+      written.set("sog", { text, base: speed, unit, fromText: before.text, fromUnit: before.unit });
+    } else written.delete("sog");
+  }
+  syncUnits();
+  // The cards of the Data section hold lengths that were written when they were built.
+  buildData();
+  schedule();
+}
+
+/**
+ * A field of length that the saved state of an imperial page lacks, because it
+ * was saved before the field was added, still holds the metric default of the
+ * markup: it is written in feet, from that default.
+ */
+function unsavedLengths(): void {
+  if (system === "metric") return;
+  for (const id of LENGTH_FIELDS) {
+    const field = $(id);
+    if (!isField(field) || restoreField(state.v, id, false)) continue;
+    const metres = num(field.value);
+    if (!Number.isFinite(metres)) continue;
+    const before = field.value;
+    const text = fieldText(roundShown(system, toShown(system, metres)), 1);
+    field.value = text;
+    written.set(id, { text, base: metres, fromText: before });
+  }
+}
+
+each("[data-units]", (button) => {
+  button.addEventListener("click", () => setSystem(systemOf(button.getAttribute("data-units"))));
+});
+$("units")?.addEventListener("change", (ev) => {
+  if (ev.target instanceof HTMLSelectElement) setSystem(systemOf(ev.target.value));
+});
+
 // The depths of the error graph: each is shown or hidden.
 (() => {
   const wrap = must($("err-chips"), "chips of the error graph");
@@ -927,7 +1389,7 @@ document.addEventListener("click", (ev) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "chip";
-    button.innerHTML = `<span class="sq" style="background:var(--s${i + 1})"></span>${depth} m`;
+    button.innerHTML = `<span class="sq" style="background:var(--s${i + 1})"></span>${depthLabel(depth)}`;
     const sync = (): void => {
       button.setAttribute("aria-pressed", ui.errOn[depth] ? "true" : "false");
     };
@@ -953,7 +1415,7 @@ document.addEventListener("click", (ev) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "chip";
-    button.innerHTML = `<span class="sq" style="background:var(--s${i + 1})"></span>${depth} m`;
+    button.innerHTML = `<span class="sq" style="background:var(--s${i + 1})"></span>${depthLabel(depth)}`;
     button.addEventListener("click", () => {
       ui.relDepth = depth;
       sync();
@@ -969,7 +1431,10 @@ each(".stepper button", (button) => {
     const id = button.getAttribute("data-for") ?? "";
     let current = num(textOf(id));
     if (!Number.isFinite(current)) current = 0;
-    const step = Number.parseFloat(button.getAttribute("data-step") ?? "");
+    const metricStep = Number.parseFloat(button.getAttribute("data-step") ?? "");
+    const step = LENGTH_FIELDS.has(id)
+      ? Math.sign(metricStep) * stepShown(system, Math.abs(metricStep))
+      : metricStep;
     const field = must($(id), `field ${id}`);
     if (isField(field)) {
       field.value = fmt
@@ -988,9 +1453,9 @@ document.addEventListener("change", (ev) => {
 });
 document.addEventListener("click", (ev) => {
   if (!hit(ev, "[data-goto]")) return;
-  const settings = must($("sec-set"), "Settings");
-  if (settings instanceof HTMLDetailsElement) settings.open = true;
-  settings.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (mode === "quick") setView("lab", pins);
+  selectTab(FIRST_TAB);
+  must($("sec-set"), "Settings").scrollIntoView({ behavior: "smooth", block: "start" });
 });
 must($("ang-reset"), "reset button").addEventListener("click", () => {
   each("#ang-img [data-def], #ang-live [data-def]", (el) => {
@@ -1051,15 +1516,237 @@ must($("live-p"), "choice of live sonar").addEventListener("change", () => {
   });
 })();
 
-each("details.sec", (section) => {
-  if (!(section instanceof HTMLDetailsElement)) return;
-  const key = section.getAttribute("data-sec") ?? "";
-  section.open = !!ui.open[key];
-  section.addEventListener("toggle", () => {
-    ui.open[key] = section.open;
-    if (section.open) schedule();
-    else save();
-  });
+// The tabs of Full Lab: one section is shown at a time, the one its tab names, and it is always open.
+// A visitor opens and closes the cards inside a section, not the section, so `ui.open` of an earlier
+// page is kept as it was saved and is no longer read or written.
+
+/** The sections, by key, in the order of their tabs. */
+function tabKeys(): string[] {
+  return Array.from(document.querySelectorAll("#tabs [data-tab]")).map(
+    (tab) => tab.getAttribute("data-tab") ?? "",
+  );
+}
+
+/** The tabs of the sections that the sonars of the page do not hide (`applyEq`). */
+function shownTabs(): string[] {
+  return tabKeys().filter((key) => !$(`sec-${key}`)?.hidden);
+}
+
+/** The tab that is the current one now. */
+function currentTab(): string {
+  return tabOf(ui.tab, shownTabs());
+}
+
+/** Shows the section of the current tab and its tab drawn as the current one; hides the tabs of hidden sections. */
+function showTab(): void {
+  const shown = shownTabs();
+  const current = tabOf(ui.tab, shown);
+  for (const key of tabKeys()) {
+    const section = $(`sec-${key}`);
+    const tab = $(`tab-${key}`);
+    if (!(section instanceof HTMLDetailsElement) || !tab) continue;
+    section.open = true;
+    section.classList.toggle("off", key !== current);
+    tab.hidden = !shown.includes(key);
+    tab.setAttribute("aria-selected", String(key === current));
+    tab.tabIndex = key === current ? 0 : -1;
+  }
+  const strip = $("tabs");
+  const tab = $(`tab-${current}`);
+  if (strip && tab && strip.scrollWidth > strip.clientWidth) {
+    if (tab.offsetLeft < strip.scrollLeft) strip.scrollLeft = Math.max(0, tab.offsetLeft - 8);
+    else if (tab.offsetLeft + tab.offsetWidth > strip.scrollLeft + strip.clientWidth) {
+      strip.scrollLeft = tab.offsetLeft + tab.offsetWidth - strip.clientWidth + 8;
+    }
+  }
+}
+
+/** Takes the page to the tab of a section: shown, saved and drawn. */
+function selectTab(key: string): void {
+  ui.tab = key;
+  showTab();
+  schedule();
+}
+
+showTab();
+
+each("#tabs [data-tab]", (tab) => {
+  tab.addEventListener("click", () => selectTab(tab.getAttribute("data-tab") ?? FIRST_TAB));
 });
+$("tabs")?.addEventListener("keydown", (ev) => {
+  // A key with Alt, Ctrl or Meta held belongs to the browser (Alt+Left is Back, Ctrl+Home scrolls).
+  if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+  const key = nextTab(shownTabs(), currentTab(), ev.key);
+  if (key === null) return;
+  ev.preventDefault();
+  selectTab(key);
+  $(`tab-${key}`)?.focus();
+});
+// A section's own heading is no toggle in Full Lab.
+document.addEventListener("click", (ev) => {
+  const summary = hit(ev, "details.sec > summary");
+  if (summary && !(ev.target instanceof Element && ev.target.closest("button")))
+    ev.preventDefault();
+});
+
+// ---------------------------------------------------------------------------
+// Quick Boat and Full Lab
+// ---------------------------------------------------------------------------
+
+/** The view the page is in, and the panels pinned to Quick Boat, in the order they were pinned. */
+let mode: Mode = modeOf(ui.mode);
+let pins: string[] = [];
+
+/** Finds every panel that can be pinned and gives it its star; the page is in Full Lab until `place` moves the pinned ones. */
+function setupPins(): void {
+  each("details.sub[data-sub]", (card) => {
+    const key = card.getAttribute("data-sub") ?? "";
+    const panel = card.closest("section.panel");
+    const section = card.closest("details.sec");
+    const summary = card.querySelector(":scope > summary");
+    if (!key || !panel || !section || !summary || card.closest("#data-list")) return;
+    const home = document.createComment(`home of ${key}`);
+    panel.before(home);
+    const from = section.getAttribute("data-sec") ?? "";
+    const needs = section.getAttribute("data-eq");
+    // A panel taken out of its section still waits for the sonars its section is for.
+    if (needs && !panel.hasAttribute("data-eq")) panel.setAttribute("data-eq", needs);
+    pinnable.set(key, { panel, home, from });
+    const star = document.createElement("button");
+    star.type = "button";
+    star.className = "star";
+    star.setAttribute("data-pin", key);
+    summary.appendChild(star);
+  });
+  pins = pinsOf(ui.pins, [...pinnable.keys()]);
+}
+
+/** The words of a panel's title, for what its star says. */
+function titleOf(key: string): string {
+  const title = pinnable.get(key)?.panel.querySelector(".eyebrow")?.textContent ?? key;
+  return title.trim();
+}
+
+/** Puts the page in its view: the pinned panels in the stack in Quick Boat, every panel at home in Full Lab. */
+function place(): void {
+  const quick = mode === "quick";
+  const stack = must($("qb-stack"), "stack of Quick Boat");
+  for (const [key, entry] of pinnable) {
+    if (!(quick && pins.includes(key)) && entry.panel.parentElement === stack) {
+      entry.home.after(entry.panel);
+    }
+  }
+  if (quick) {
+    for (const key of pins) {
+      const entry = pinnable.get(key);
+      if (entry) stack.appendChild(entry.panel);
+    }
+  }
+  must($("qb"), "Quick Boat").hidden = !quick;
+  must($("lab"), "Full Lab").hidden = quick;
+  each("[data-labonly]", (el) => {
+    (el as HTMLElement).hidden = quick;
+  });
+  each(".modesw [data-mode]", (button) => {
+    button.setAttribute("aria-pressed", String(button.getAttribute("data-mode") === mode));
+  });
+  apply({
+    "qb-count": { text: pinnedText(pins.length) },
+    "qb-empty": { hidden: pins.length > 0 },
+  });
+  for (const [key, entry] of pinnable) {
+    const star = entry.panel.querySelector(`.star[data-pin="${key}"]`);
+    if (!star) continue;
+    const on = pins.includes(key);
+    star.setAttribute("aria-pressed", String(on));
+    star.setAttribute(
+      "aria-label",
+      `${on ? "Unpin" : "Pin"} ${titleOf(key)} ${on ? "from" : "to"} Quick Boat`,
+    );
+    star.textContent = on ? "★" : "☆";
+  }
+  buildChips();
+  schedule();
+}
+
+/** Saves the view and the pins, and puts the page in them. */
+function setView(next: Mode, nextPins: string[]): void {
+  mode = next;
+  pins = nextPins;
+  ui.mode = mode;
+  ui.pins = pinsText(pins);
+  place();
+  save();
+}
+
+document.addEventListener(
+  "click",
+  (ev) => {
+    const star = hit(ev, "[data-pin]");
+    if (!star) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const key = star.getAttribute("data-pin") ?? "";
+    setView(mode, pins.includes(key) ? withoutPin(pins, key) : withPin(pins, key));
+  },
+  true,
+);
+
+document.addEventListener("click", (ev) => {
+  const button = hit(ev, "[data-mode]");
+  if (button) setView(modeOf(button.getAttribute("data-mode")), pins);
+});
+
+/** The "?" of a long paragraph, which Quick Boat shows instead of the paragraph. */
+function setupProse(): void {
+  each("section.panel .subb p.hint:not([id])", (paragraph) => {
+    if (!isLongProse(paragraph.textContent ?? "") || paragraph.closest("#data-list")) return;
+    paragraph.setAttribute("data-prose", "");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "proseq";
+    button.setAttribute("data-prose-btn", "");
+    button.setAttribute("aria-label", "Show the explanation");
+    button.textContent = "?";
+    paragraph.before(button);
+  });
+}
+
+document.addEventListener(
+  "click",
+  (ev) => {
+    const button = hit(ev, "[data-prose-btn]");
+    if (!button) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const paragraph = must(button.nextElementSibling, "paragraph after the button");
+    const title = button.closest("section.panel")?.querySelector(".eyebrow")?.textContent ?? "";
+    apply({
+      "help-h": { text: title.trim() },
+      "help-sub": { text: "", hidden: true },
+      "help-fig": { html: "" },
+      "help-x": { html: `<span>${paragraph.innerHTML}</span>` },
+      "help-note": { text: "" },
+    });
+    showDialog($("help-dlg"), button);
+  },
+  true,
+);
+
+// The two boxes of the hero card write the fields they show; the page draws again for the input.
+for (const [box, field] of [
+  ["hero-dep", "dep"],
+  ["hero-ssr", "ssR"],
+] as const) {
+  $(box)?.addEventListener("input", () => {
+    const from = $(box);
+    const to = $(field);
+    if (isField(from) && isField(to)) to.value = from.value;
+  });
+}
+
+setupPins();
+setupProse();
+place();
 
 renderAll();

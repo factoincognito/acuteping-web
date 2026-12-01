@@ -3,7 +3,8 @@
  * helpers of the earlier page's lines 8 to 23, 274 and 468. Nothing here reads
  * the page or the visitor's locale: the locale is given.
  */
-import type { Formatter, LineStyle } from "./types";
+import type { Formatter, LineStyle, UnitSystem } from "./types";
+import { DEFAULT_SYSTEM, lengthUnit, toMetres, toShown } from "./units";
 
 /** What stands in place of a value that is not a finite number. */
 export const NO_VALUE = "—";
@@ -15,7 +16,10 @@ export const WHOLE_METRES_FROM = 1000;
  * A formatter for one locale. `undefined` is the locale of whoever runs the
  * code, which only the shell asks for.
  */
-export function createFormatter(locale: string | undefined): Formatter {
+export function createFormatter(
+  locale: string | undefined,
+  system: UnitSystem = DEFAULT_SYSTEM,
+): Formatter {
   const byDigits = new Map<number, Intl.NumberFormat>();
   const num = (n: number, digits: number): string => {
     let format = byDigits.get(digits);
@@ -31,9 +35,50 @@ export function createFormatter(locale: string | undefined): Formatter {
   };
   const fmt = (v: number): string =>
     Number.isFinite(v) ? num(v, Math.abs(v) < 1 ? 2 : 1) : NO_VALUE;
+  const unit = lengthUnit(system);
+  const shown = (metres: number): number => toShown(system, metres);
+  const metres = (value: number): number => toMetres(system, value);
+  const len = (v: number): string => fmt(shown(v));
+  const m = (v: number): string => `${len(v)} ${unit}`;
+  const lenNum = (v: number, digits: number): string => num(shown(v), digits);
+  const mNum = (v: number, digits: number): string => `${lenNum(v, digits)} ${unit}`;
   const dist = (v: number): string =>
-    v < WHOLE_METRES_FROM ? `${fmt(v)} m` : `${Math.round(v).toLocaleString(locale)} m`;
-  return { num, fmt, dist };
+    shown(v) < WHOLE_METRES_FROM ? m(v) : `${Math.round(shown(v)).toLocaleString(locale)} ${unit}`;
+  return { system, unit, num, fmt, shown, metres, len, m, lenNum, mNum, dist };
+}
+
+/** One mark of a distance scale: the number it shows, in the unit of the page, and where it is, in metres. */
+export interface Mark {
+  readonly value: number;
+  readonly at: number;
+}
+
+/**
+ * The marks of a distance scale from `first` to `last` every `step`, all in the
+ * unit of the page's formatter, each with its place in metres. `last` is
+ * itself a mark when `inclusive`. For metric the place is the value.
+ */
+export function marks(
+  f: Formatter,
+  first: number,
+  last: number,
+  step: number,
+  inclusive = true,
+): Mark[] {
+  const list: Mark[] = [];
+  for (let v = first; inclusive ? v <= last : v < last; v += step) {
+    list.push({ value: v, at: f.metres(v) });
+  }
+  return list;
+}
+
+/**
+ * A length in metres as the unit of the page counts it, rounded to a millionth
+ * so that a length that is a whole number of feet is that number and no more:
+ * for the ends of a scale, which are compared with its marks.
+ */
+export function scaleEnd(f: Formatter, metres: number): number {
+  return Math.round(f.shown(metres) * 1e6) / 1e6;
 }
 
 /** Degrees to radians. */

@@ -118,8 +118,8 @@ export function behindView(input: BehindInput): SectionView {
   const t = (T * p) / 100;
   return {
     ...view,
-    "db-out": { text: `${f.fmt(a.ms * t)} m back` },
+    "db-out": { text: `${f.m(a.ms * t)} back` },
     "db-t": { text: `${f.fmt(t)} s ago` },
-    "db-v": { text: `${f.num(a.ms, 2)} m/s` },
+    "db-v": { text: `${f.lenNum(a.ms, 2)} ${f.unit}/s` },
   };
 }

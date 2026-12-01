@@ -17,6 +17,8 @@ import {
   num,
   parseSettings,
   settingsView,
+  speedFromMs,
+  speedLabel,
 } from "./settings";
 import { combined, livePreset, THICKNESS, TRANSDUCERS } from "./transducers";
 import type {
@@ -302,8 +304,8 @@ describe("parseSettings: the fields as numbers (lines 240 to 248)", () => {
     ],
     [
       "a unit that is neither is km/h",
-      { sogu: "mph", sog: "7.2" },
-      "10|7.2|40|30|0.5|3|5|2|135|18|20|45 mph ms=2 cone=50,20 down=51,30 side=85,36 swmax=85",
+      { sogu: "mps", sog: "7.2" },
+      "10|7.2|40|30|0.5|3|5|2|135|18|20|45 mps ms=2 cone=50,20 down=51,30 side=85,36 swmax=85",
     ],
     [
       "no unit is km/h",
@@ -1109,5 +1111,43 @@ describe("against the recorded page", () => {
         expect([tokens, hiddenFor(eq, tokens)]).toEqual([tokens, hidden !== undefined]);
       }
     });
+  });
+});
+
+describe("the speed in miles per hour and the way back from metres a second", () => {
+  const parse = (sog: string, sogu: string): Settings =>
+    parseSettings(fieldsOf({ sog, sogu }), combined("lowrance", ""));
+
+  it("reads mph as 0.44704 m/s, kn as 1852/3600 and anything else as km/h", () => {
+    expect(parse("10", "mph").ms).toBeCloseTo(4.4704, 12);
+    expect(parse("2", "kn").ms).toBeCloseTo((2 * 1852) / 3600, 12);
+    expect(parse("3.6", "kmh").ms).toBeCloseTo(1, 12);
+    expect(parse("3.6", "").ms).toBeCloseTo(1, 12);
+  });
+
+  it("gives the number back that was read, for every unit", () => {
+    for (const sogu of ["kn", "mph", "kmh"]) {
+      for (const sog of [0.5, 1, 2, 3.7, 12, 40]) {
+        expect(speedFromMs(parse(String(sog), sogu).ms, sogu)).toBeCloseTo(sog, 10);
+      }
+    }
+  });
+
+  it("names the unit written after a speed", () => {
+    expect(speedLabel("kn")).toBe("kn");
+    expect(speedLabel("mph")).toBe("mph");
+    expect(speedLabel("kmh")).toBe("km/h");
+    expect(speedLabel("")).toBe("km/h");
+  });
+
+  it("says each message of Settings in the unit of length it is given", () => {
+    const a = parse("2", "kn");
+    const zero = { ...a, dep: 0, ssr: 0, atr: 0, zt: -1 };
+    const eq = { ss: true, "2d": true, ds: true, at: true } as Equipment;
+    expect(checkSettings(zero, eq).dep).toBe("Enter a depth greater than 0 m.");
+    expect(checkSettings(zero, eq, "ft").dep).toBe("Enter a depth greater than 0 ft.");
+    expect(checkSettings(zero, eq, "ft").ssr).toBe("Enter a range greater than 0 ft.");
+    expect(checkSettings(zero, eq, "ft").atr).toBe("Enter a range greater than 0 ft.");
+    expect(checkSettings(zero, eq, "ft").zt).toBe("Enter 0 ft or more.");
   });
 });

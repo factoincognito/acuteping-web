@@ -6,7 +6,7 @@
  * the style and the state of the 3D view are given.
  */
 import { rgba } from "./colour";
-import { DASH_DOTTED, DASH_DOUBLE, deg, dl, rad } from "./format";
+import { DASH_DOTTED, DASH_DOUBLE, deg, dl, marks, rad } from "./format";
 import { fanPoly, hull, sectorPoly, ssAngles, ssCover, ssRange } from "./geometry";
 import { checkSettings } from "./settings";
 import type {
@@ -202,10 +202,10 @@ export function bRange(a: Ranges, b: RangeOf): number {
 export function rtag(f: Formatter, a: Ranges, b: RangeOf): string {
   if (b.kf) {
     const R = ssRange(a, b.maxr);
-    return `range ${f.num(R, 0)} m${R < a.ssr ? " (frequency max)" : ""} · `;
+    return `range ${f.mNum(R, 0)}${R < a.ssr ? " (frequency max)" : ""} · `;
   }
-  if (b.kind === "at") return `range ${f.num(a.atr, 0)} m · `;
-  return b.maxr ? `max depth ${f.num(b.maxr, 0)} m · ` : "";
+  if (b.kind === "at") return `range ${f.mNum(a.atr, 0)} · `;
+  return b.maxr ? `max depth ${f.mNum(b.maxr, 0)} · ` : "";
 }
 
 /** The least and the greatest of a set of numbers. */
@@ -428,13 +428,13 @@ export function atFootTxt(
     if (!g.fx || !g.yr) return none;
     const [f0, f1] = g.fx;
     const wmax = g.yr[1] - g.yr[0];
-    return `${tag}bottom from ${f0 < 0 ? `${f.fmt(-f0)} m behind` : `${f.fmt(f0)} m ahead`} to ${f.fmt(f1)} m ahead, up to ${f.fmt(wmax)} m wide`;
+    return `${tag}bottom from ${f0 < 0 ? `${f.m(-f0)} behind` : `${f.m(f0)} ahead`} to ${f.m(f1)} ahead, up to ${f.m(wmax)} wide`;
   }
   const r = g.ring;
   if (!r) return none;
   const deg2 = f.num((2 * r.span * 180) / Math.PI, 0);
   const all = isRing(r);
-  return `${tag}${all ? "a ring of bottom all around, " : `a band of bottom across ${deg2}°, `}${f.fmt(r.h1)} to ${f.fmt(r.h2)} m out${all ? "" : " (horizontally)"}`;
+  return `${tag}${all ? "a ring of bottom all around, " : `a band of bottom across ${deg2}°, `}${f.len(r.h1)} to ${f.m(r.h2)} out${all ? "" : " (horizontally)"}`;
 }
 
 /**
@@ -522,7 +522,7 @@ export function footprintView(input: BeamsInput): SectionView {
       shapes.push({
         b,
         multi: polys,
-        txt: `${rtag(f, a, b)}${ssCover(f, xIn, xO)}; up to ${f.fmt(2 * Lo)} m long front to back`,
+        txt: `${rtag(f, a, b)}${ssCover(f, xIn, xO)}; up to ${f.m(2 * Lo)} long front to back`,
       });
       ext = Math.max(ext, xO, Lo);
     } else if (b.mode) {
@@ -545,7 +545,7 @@ export function footprintView(input: BeamsInput): SectionView {
         continue;
       }
       const r = Math.min(d * Math.tan(rad((b.ang ?? Number.NaN) / 2)), Math.sqrt(Rc * Rc - d * d));
-      shapes.push({ b, r, txt: `${rtag(f, a, b)}${f.fmt(2 * r)} m circle` });
+      shapes.push({ b, r, txt: `${rtag(f, a, b)}${f.m(2 * r)} circle` });
       ext = Math.max(ext, r);
     } else {
       const Rf = bRange(a, b);
@@ -560,8 +560,8 @@ export function footprintView(input: BeamsInput): SectionView {
       const fp = fanPoly(d, angF, b.th ?? Number.NaN);
       const pts: Polygon = b.rot ? fp.pts.map((p): Point => [p[1], p[0]]) : fp.pts;
       const size = b.rot
-        ? `${f.fmt(2 * fp.X)} m long (front to back) × ${f.fmt(2 * fp.Lc)}–${f.fmt(2 * fp.Le)} m wide`
-        : `${f.fmt(2 * fp.X)} m wide × ${f.fmt(2 * fp.Lc)}–${f.fmt(2 * fp.Le)} m long`;
+        ? `${f.m(2 * fp.X)} long (front to back) × ${f.len(2 * fp.Lc)}–${f.m(2 * fp.Le)} wide`
+        : `${f.m(2 * fp.X)} wide × ${f.len(2 * fp.Lc)}–${f.m(2 * fp.Le)} long`;
       shapes.push({ b, pts, txt: `${rtag(f, a, b)}${size}` });
       ext = Math.max(ext, fp.X, fp.Le);
     }
@@ -571,12 +571,17 @@ export function footprintView(input: BeamsInput): SectionView {
   let g = "";
   g +=
     '<rect x="4" y="4" width="332" height="332" rx="8" fill="var(--water)" fill-opacity="0.07"/>';
-  const step = ext <= 3 ? 1 : ext <= 8 ? 2 : ext <= 20 ? 5 : ext <= 40 ? 10 : 20;
-  for (let m = step; m <= ext * 1.1; m += step) {
+  const shownExt = f.shown(ext);
+  let step = shownExt <= 3 ? 1 : shownExt <= 8 ? 2 : shownExt <= 20 ? 5 : shownExt <= 40 ? 10 : 20;
+  if (f.system === "imperial") {
+    step =
+      shownExt <= 10 ? 2 : shownExt <= 30 ? 5 : shownExt <= 65 ? 10 : shownExt <= 130 ? 25 : 50;
+  }
+  for (const { value, at } of marks(f, step, shownExt * 1.1, step)) {
     // The earlier lines place the label at 0.707 of the radius along the diagonal, which is not Math.SQRT1_2.
     // biome-ignore lint/suspicious/noApproximativeNumericConstant: the page's own figure, kept bit for bit
-    const along = m * S * 0.707;
-    g += `<circle cx="${C}" cy="${C}" r="${m * S}" fill="none" stroke="var(--line)" stroke-width="0.6" stroke-dasharray="2 4"/><text x="${C + along + 3}" y="${C - along - 3}" font-family="var(--font-data)" font-size="10" fill="var(--muted)">${m} m</text>`;
+    const along = at * S * 0.707;
+    g += `<circle cx="${C}" cy="${C}" r="${at * S}" fill="none" stroke="var(--line)" stroke-width="0.6" stroke-dasharray="2 4"/><text x="${C + along + 3}" y="${C - along - 3}" font-family="var(--font-data)" font-size="10" fill="var(--muted)">${value} ${f.unit}</text>`;
   }
   const size = (sh: Shape): number => (sh.r ? sh.r : sh.big ? sh.big : sh.multi ? 2e3 : 1e3);
   for (const sh of shapes.slice().sort((x, y) => size(y) - size(x))) {
@@ -592,10 +597,13 @@ export function footprintView(input: BeamsInput): SectionView {
   }
   g += `<path d="M ${C} ${C - 9} L ${C + 4} ${C - 1} L ${C + 4} ${C + 8} L ${C - 4} ${C + 8} L ${C - 4} ${C - 1} Z" fill="var(--fg)"/>`;
   g += `<text x="12" y="18" font-size="11" fill="var(--muted)">↑ heading</text><text x="10" y="${C - 6}" font-size="11" fill="var(--muted)">port</text><text x="330" y="${C - 6}" text-anchor="end" font-size="11" fill="var(--muted)">starboard</text>`;
-  const sb = [1, 2, 5, 10, 20, 50, 100].filter((v) => v * S <= 110).pop() || 1;
-  g += `<line x1="12" x2="${12 + sb * S}" y1="322" y2="322" stroke="var(--fg)" stroke-width="2"/><line x1="12" x2="12" y1="317" y2="327" stroke="var(--fg)" stroke-width="2"/><line x1="${12 + sb * S}" x2="${12 + sb * S}" y1="317" y2="327" stroke="var(--fg)" stroke-width="2"/>`;
-  g += `<text x="12" y="312" font-family="var(--font-data)" font-size="10" fill="var(--fg)">${sb} m</text>`;
-  g += `<text x="330" y="330" text-anchor="end" font-family="var(--font-data)" font-size="10" fill="var(--muted)">${f.fmt(d)} m deep</text>`;
+  const sbList =
+    f.system === "imperial" ? [2, 5, 10, 20, 50, 100, 200, 500] : [1, 2, 5, 10, 20, 50, 100];
+  const sb = sbList.filter((v) => f.metres(v) * S <= 110).pop() || (sbList[0] ?? 1);
+  const sbAt = f.metres(sb);
+  g += `<line x1="12" x2="${12 + sbAt * S}" y1="322" y2="322" stroke="var(--fg)" stroke-width="2"/><line x1="12" x2="12" y1="317" y2="327" stroke="var(--fg)" stroke-width="2"/><line x1="${12 + sbAt * S}" x2="${12 + sbAt * S}" y1="317" y2="327" stroke="var(--fg)" stroke-width="2"/>`;
+  g += `<text x="12" y="312" font-family="var(--font-data)" font-size="10" fill="var(--fg)">${sb} ${f.unit}</text>`;
+  g += `<text x="330" y="330" text-anchor="end" font-family="var(--font-data)" font-size="10" fill="var(--muted)">${f.m(d)} deep</text>`;
   return {
     "fp-svg": { html: g },
     "fp-res": { html: shapes.length ? dl(shapes.map((sh) => [sh.b.name, sh.txt])) : NO_BEAMS },
@@ -735,7 +743,7 @@ export function behindView(input: BeamsInput): SectionView {
         foot.push(yr);
         rows.push([
           b.name,
-          `${rtag(f, a, b)}${f.fmt(yr[1] - yr[0])} m wide on the bottom, side to side`,
+          `${rtag(f, a, b)}${f.m(yr[1] - yr[0])} wide on the bottom, side to side`,
         ]);
       } else rows.push([b.name, `${rtag(f, a, b)}${NO_REACH}`]);
     } else {
@@ -748,7 +756,7 @@ export function behindView(input: BeamsInput): SectionView {
         foot.push([-xw, xw]);
         rows.push([
           `${b.name} (${f.num(ang, 0)}°)`,
-          `${rtag(f, a, b)}${f.fmt(2 * xw)} m wide on the bottom`,
+          `${rtag(f, a, b)}${f.m(2 * xw)} wide on the bottom`,
         ]);
       } else rows.push([b.name, `${rtag(f, a, b)}${NO_REACH}`]);
     }
@@ -792,7 +800,7 @@ export function behindView(input: BeamsInput): SectionView {
   g += `<circle cx="${L}" cy="${top}" r="4" fill="var(--fg)"/>`;
   g +=
     '<text x="8" y="12" font-size="11" fill="var(--muted)">port</text><text x="332" y="12" text-anchor="end" font-size="11" fill="var(--muted)">starboard</text>';
-  g += `<text x="332" y="${hB - 4}" text-anchor="end" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${f.fmt(H)} m deep</text>`;
+  g += `<text x="332" y="${hB - 4}" text-anchor="end" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${f.m(H)} deep</text>`;
   return {
     "ssb-all": { attrs: { viewBox: `0 0 340 ${hB}` }, html: g },
     "allb-res": { html: rows.length ? dl(rows) : NO_BEAMS },
@@ -880,7 +888,7 @@ export function sideView(input: BeamsInput): SectionView {
         bx: xr ?? [],
       });
       const reach = xr
-        ? `${f.fmt(xr[1] - xr[0])} m front to back on the bottom, from ${Math.abs(xr[0]) < LEVEL_WITH ? "level with the transducer" : xr[0] < 0 ? `${f.fmt(-xr[0])} m behind` : `${f.fmt(xr[0])} m ahead`} to ${f.fmt(xr[1])} m ahead`
+        ? `${f.m(xr[1] - xr[0])} front to back on the bottom, from ${Math.abs(xr[0]) < LEVEL_WITH ? "level with the transducer" : xr[0] < 0 ? `${f.m(-xr[0])} behind` : `${f.m(xr[0])} ahead`} to ${f.m(xr[1])} ahead`
         : NO_REACH;
       rows.push([b.name, `${rtag(f, a, b)}${reach}`]);
       continue;
@@ -895,7 +903,7 @@ export function sideView(input: BeamsInput): SectionView {
     const len = sideLength(b, a, align);
     rows.push([
       b.name,
-      `${rtag(f, a, b)}${Number.isFinite(len) ? `up to ${f.fmt(len)} m front to back on the bottom` : NO_REACH}`,
+      `${rtag(f, a, b)}${Number.isFinite(len) ? `up to ${f.m(len)} front to back on the bottom` : NO_REACH}`,
     ]);
   }
   let Xmax = 1;
@@ -931,7 +939,7 @@ export function sideView(input: BeamsInput): SectionView {
   g += `<circle cx="${L}" cy="${top}" r="4" fill="var(--fg)"/>`;
   g +=
     '<text x="8" y="12" font-size="11" fill="var(--muted)">← stern</text><text x="332" y="12" text-anchor="end" font-size="11" fill="var(--muted)">bow →</text>';
-  g += `<text x="332" y="${hB - 4}" text-anchor="end" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${f.fmt(H)} m deep</text>`;
+  g += `<text x="332" y="${hB - 4}" text-anchor="end" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${f.m(H)} deep</text>`;
   return {
     "side-svg": { attrs: { viewBox: `0 0 340 ${hB}` }, html: g },
     "side-res": { html: rows.length ? dl(rows) : NO_BEAMS },
@@ -1297,8 +1305,12 @@ export function paintScene(surface: Surface, scene: Scene3d | null, input: Scene
     mu,
     1,
   );
-  const step = ext <= 8 ? 2 : ext <= 20 ? 5 : ext <= 50 ? 10 : 25;
-  for (let m = -Math.floor(ext / step) * step; m <= ext; m += step) {
+  const f = input.fmt;
+  const shownExt = f.shown(ext);
+  let step = shownExt <= 8 ? 2 : shownExt <= 20 ? 5 : shownExt <= 50 ? 10 : 25;
+  if (f.system === "imperial")
+    step = shownExt <= 25 ? 5 : shownExt <= 65 ? 20 : shownExt <= 165 ? 50 : 100;
+  for (const { at: m } of marks(f, -Math.floor(shownExt / step) * step, shownExt, step)) {
     poly(
       [
         [m, -ext, H],
@@ -1376,11 +1388,11 @@ export function paintScene(surface: Surface, scene: Scene3d | null, input: Scene
   lab([ext * 1.08, 0, 0], "bow");
   lab([0, -ext * 1.1, 0], "port");
   lab([0, ext * 1.1, 0], "starboard");
-  lab([ext, ext, H], `${input.fmt.fmt(H)} m deep`);
+  lab([ext, ext, H], `${input.fmt.m(H)} deep`);
   ctx.textAlign = "left";
   ctx.font = `${LABEL.noteSize}px ${colour("--font-data")}`;
   ctx.fillText(
-    `grid ${step} m${zx > 1 ? ` · depth stretched ×${zx}` : ""}`,
+    `grid ${step} ${f.unit}${zx > 1 ? ` · depth stretched ×${zx}` : ""}`,
     LABEL.note[0],
     Hc - LABEL.note[1],
   );

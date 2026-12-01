@@ -344,11 +344,16 @@ describe("the figures (drow and buildData, lines 1497 to 1545)", () => {
 
   it("writes every maximum depth and range as whole metres with the formatter, in en-US and in sv-SE", () => {
     const digits: number[] = [];
+    const base = createFormatter("en-US");
     const spy: Formatter = {
-      ...createFormatter("en-US"),
+      ...base,
       num: (n, d) => {
         digits.push(d);
-        return createFormatter("en-US").num(n, d);
+        return base.num(n, d);
+      },
+      mNum: (v, d) => {
+        digits.push(d);
+        return base.mNum(v, d);
       },
     };
     const own = dataRows({ ...inputOf(START), fmt: spy });

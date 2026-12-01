@@ -10,7 +10,7 @@
  * own fields and the style are given, and the timer is the shell's.
  */
 import { hash, mapLive, parseColour } from "./colour";
-import { deg, NO_VALUE, rad } from "./format";
+import { deg, marks, NO_VALUE, rad } from "./format";
 import { checkSettings } from "./settings";
 import type {
   BeamMode,
@@ -120,31 +120,45 @@ const STYLE = {
 } as const;
 
 /** The messages of the section that name no value, word for word as the earlier page has them. */
-const MESSAGES = {
-  ahead: "Enter a distance ahead of 0 m or more.",
-  side: "Enter a side distance of 0 m or more.",
-  screen: "Enter a screen distance greater than 0 m.",
-  fishFirst: "Fix the fish above first.",
-} as const;
-
-/** The distances of the table of the slice, in metres; the picture reaches to the last. */
-const SLICE_DISTANCES: readonly number[] = [5, 10, 20, 30, 45];
-const SLICE_REACH = 45;
-
-/** The distances the picture of the slice marks, in metres. */
-const SLICE_MARKS: readonly number[] = [10, 20, 30];
+const textsOf = (unit: string) =>
+  ({
+    ahead: `Enter a distance ahead of 0 ${unit} or more.`,
+    side: `Enter a side distance of 0 ${unit} or more.`,
+    screen: `Enter a screen distance greater than 0 ${unit}.`,
+    fishFirst: "Fix the fish above first.",
+  }) as const;
 
 /**
- * The marks of a picture's distance scale: a picture that reaches up to the
- * first number of a pair has a mark every second number, in metres.
+ * The distances of the table of the slice, the last one the reach of the
+ * picture, and the distances the picture marks, in the unit of the page:
+ * metres, or feet that are whole tens and fifteens.
  */
-const MARK_STEPS: readonly (readonly [number, number])[] = [
-  [20, 5],
-  [50, 10],
-];
+const SLICE_SCALES = {
+  metric: { distances: [5, 10, 20, 30, 45], reach: 45, marks: [10, 20, 30] },
+  imperial: { distances: [15, 30, 60, 100, 150], reach: 150, marks: [30, 60, 100] },
+} as const;
 
-/** The distance between the marks of a picture that reaches further. */
-const MARK_STEP_BEYOND = 20;
+/**
+ * The marks of a picture's distance scale, in the unit of the page: a picture
+ * that reaches up to the first number of a pair has a mark every second
+ * number, and a picture that reaches further has a mark every `beyond`.
+ */
+const MARK_SCALES = {
+  metric: {
+    steps: [
+      [20, 5],
+      [50, 10],
+    ],
+    beyond: 20,
+  },
+  imperial: {
+    steps: [
+      [65, 20],
+      [165, 50],
+    ],
+    beyond: 100,
+  },
+} as const;
 
 /** The colours of the four screens' lines and labels, which are the same in light and dark. */
 const SCREEN = {
@@ -195,6 +209,7 @@ interface BeamPaintInput {
   readonly settings: Settings;
   readonly eq: Equipment;
   readonly theme: Theme;
+  readonly fmt: Formatter;
 }
 
 /** A number field of the section's own; a field that is not given, or given as a text, is no number. */
@@ -401,9 +416,11 @@ function flatFishOf(fish: Fish, s: Slice): FlatFish {
  * it would not fill the picture otherwise.
  */
 function sliceView(f: Formatter, t: number): SectionView {
-  const thickness = (r: number): string => `${f.fmt(2 * r * Math.tan(rad(t / 2)))} m`;
-  let h = `<tr><th>Distance</th>${SLICE_DISTANCES.map((r) => `<th>${r} m</th>`).join("")}</tr>`;
-  h += `<tr><td>Slice thickness</td>${SLICE_DISTANCES.map((r) => `<td class="n">${thickness(r)}</td>`).join("")}</tr>`;
+  const scale = SLICE_SCALES[f.system];
+  const SLICE_REACH = f.metres(scale.reach);
+  const thickness = (r: number): string => `${f.m(2 * f.metres(r) * Math.tan(rad(t / 2)))}`;
+  let h = `<tr><th>Distance</th>${scale.distances.map((r) => `<th>${r} ${f.unit}</th>`).join("")}</tr>`;
+  h += `<tr><td>Slice thickness</td>${scale.distances.map((r) => `<td class="n">${thickness(r)}</td>`).join("")}</tr>`;
   const L = 20;
   const W = 340;
   const s = (W - L - 20) / SLICE_REACH;
@@ -414,12 +431,12 @@ function sliceView(f: Formatter, t: number): SectionView {
   let g = "";
   g += `<polygon points="${L},${cy} ${far},${cy - hw(SLICE_REACH) * sc} ${far},${cy + hw(SLICE_REACH) * sc}" fill="var(--c2d)" fill-opacity="0.16" stroke="var(--c2d)" stroke-width="1.5"/>`;
   g += `<line x1="${L}" x2="${far}" y1="${cy}" y2="${cy}" stroke="var(--muted)" stroke-width="0.8" stroke-dasharray="3 3"/>`;
-  for (const r of SLICE_MARKS) {
-    const x = L + r * s;
-    const h2 = hw(r) * sc;
+  for (const r of scale.marks) {
+    const x = L + f.metres(r) * s;
+    const h2 = hw(f.metres(r)) * sc;
     g += `<line x1="${x}" x2="${x}" y1="${cy - h2}" y2="${cy + h2}" stroke="var(--fg)" stroke-width="1.2"/>`;
     g += `<text x="${x}" y="${cy + 72}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--fg)">${thickness(r)}</text>`;
-    g += `<text x="${x}" y="${cy + 88}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--muted)">at ${r} m</text>`;
+    g += `<text x="${x}" y="${cy + 88}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--muted)">at ${r} ${f.unit}</text>`;
   }
   g += `<circle cx="${L}" cy="${cy}" r="4" fill="var(--fg)"/>`;
   g += `<text x="${far}" y="14" text-anchor="end" font-size="11" fill="var(--muted)">${sc < 1 ? "width exaggerated to fit" : "to scale"}</text>`;
@@ -435,9 +452,9 @@ function sliceView(f: Formatter, t: number): SectionView {
 function fishView(f: Formatter, s: Slice, fish: Fish): SectionView {
   const messages: Readonly<Record<FishFault, string>> = {
     "": "",
-    ahead: MESSAGES.ahead,
-    depth: `The fish must be below the transducer (${f.fmt(s.zt)} m) and above the bottom (${f.fmt(s.d)} m below the surface).`,
-    side: MESSAGES.side,
+    ahead: textsOf(f.unit).ahead,
+    depth: `The fish must be below the transducer (${f.m(s.zt)}) and above the bottom (${f.m(s.d)} below the surface).`,
+    side: textsOf(f.unit).side,
   };
   const view: Record<string, ElementPatch> = { "pos-err": shownIn(messages[fish.fault]) };
   if (fish.fault !== "") {
@@ -452,10 +469,10 @@ function fishView(f: Formatter, s: Slice, fish: Fish): SectionView {
       : `no, ${f.num(fwd.phi, 1)}° off center (edge ${edge}°)`,
   };
   view["f-x"] = {
-    text: fwd.inFan ? `${f.fmt(fwd.dx)} m (really ${f.fmt(fish.fx)} m)` : NO_VALUE,
+    text: fwd.inFan ? `${f.m(fwd.dx)} (really ${f.m(fish.fx)})` : NO_VALUE,
   };
   view["f-z"] = {
-    text: fwd.inFan ? `${f.fmt(fwd.dz)} m (really ${f.fmt(fish.fz)} m)` : NO_VALUE,
+    text: fwd.inFan ? `${f.m(fwd.dz)} (really ${f.m(fish.fz)})` : NO_VALUE,
   };
   const down = downOf(fish, s);
   view["dn-in"] = {
@@ -464,10 +481,10 @@ function fishView(f: Formatter, s: Slice, fish: Fish): SectionView {
       : `no, ${f.num(down.phi, 1)}° off center (edge ${edge}°)`,
   };
   view["dn-y"] = {
-    text: down.inside ? `${f.fmt(down.dy)} m (really ${f.fmt(fish.fy)} m)` : NO_VALUE,
+    text: down.inside ? `${f.m(down.dy)} (really ${f.m(fish.fy)})` : NO_VALUE,
   };
   view["dn-z"] = {
-    text: down.inside ? `${f.fmt(down.dz)} m (really ${f.fmt(fish.fz)} m)` : NO_VALUE,
+    text: down.inside ? `${f.m(down.dz)} (really ${f.m(fish.fz)})` : NO_VALUE,
   };
   return view;
 }
@@ -491,16 +508,16 @@ function flatView(
   const fault = flatFaultOf(sr, fish);
   const messages: Readonly<Record<FlatFault, string>> = {
     "": "",
-    screen: MESSAGES.screen,
-    fish: MESSAGES.fishFirst,
+    screen: textsOf(f.unit).screen,
+    fish: textsOf(f.unit).fishFirst,
   };
   const { H, up, dn, b1, b2 } = reachOf(s);
   const view: Record<string, ElementPatch> = {
     "sc-err": shownIn(messages[fault]),
-    "sc-b1": { text: Number.isFinite(b1) ? `${f.fmt(b1)} m on screen` : "never" },
+    "sc-b1": { text: Number.isFinite(b1) ? `${f.m(b1)} on screen` : "never" },
     "sc-b2": {
       text: Number.isFinite(b2)
-        ? `${f.fmt(b2)} m on screen`
+        ? `${f.m(b2)} on screen`
         : "never, the top of the slice stays in open water",
     },
   };
@@ -512,21 +529,21 @@ function flatView(
   const zB = Math.min(s.d, s.zt + sr * Math.sin(dn));
   if (zA >= s.d) {
     view["sc-z"] = { text: "on the bottom (the slice is all bottom here)" };
-    view["sc-x"] = { text: `${f.fmt(Math.sqrt(Math.max(sr * sr - H * H, 0)))} m` };
+    view["sc-x"] = { text: `${f.m(Math.sqrt(Math.max(sr * sr - H * H, 0)))}` };
   } else {
-    view["sc-z"] = { text: `${f.fmt(zA)} to ${f.fmt(zB)} m below the surface` };
+    view["sc-z"] = { text: `${f.len(zA)} to ${f.m(zB)} below the surface` };
     const hA = Math.sqrt(Math.max(sr * sr - (zA - s.zt) * (zA - s.zt), 0));
     const hB = Math.sqrt(Math.max(sr * sr - (zB - s.zt) * (zB - s.zt), 0));
-    view["sc-x"] = { text: `${f.fmt(Math.min(hA, hB))} to ${f.fmt(Math.max(hA, hB))} m` };
+    view["sc-x"] = { text: `${f.len(Math.min(hA, hB))} to ${f.m(Math.max(hA, hB))}` };
   }
   const m = flatFishOf(fish, s);
   view["sc-f"] = {
     text: m.inside
-      ? `yes, drawn at ${f.fmt(m.rf)} m (really ${f.fmt(m.hf)} m away horizontally)`
+      ? `yes, drawn at ${f.m(m.rf)} (really ${f.m(m.hf)} away horizontally)`
       : `no, it is ${f.num(m.el, 1)}° below horizontal; the slice covers ${f.num(Math.max(s.sb - s.t / 2, 0), 1)}° to ${f.num(s.sb + s.t / 2, 1)}°`,
   };
   let wide = `no, same depth limit as single ${flat}`;
-  if (m.insideWide) wide = `yes, drawn at ${f.fmt(m.rf)} m`;
+  if (m.insideWide) wide = `yes, drawn at ${f.m(m.rf)}`;
   else if (m.elOk) wide = `no, outside the ${f.num(Math.min(2 * s.fw, 360), 0)}° view`;
   view["sc-fw"] = { text: wide };
   return view;
@@ -572,9 +589,10 @@ export function activeTargetView(input: ActiveTargetInput): SectionView {
 }
 
 /** The distance between the marks of a picture that reaches `range` metres. */
-function markStep(range: number): number {
-  for (const [limit, step] of MARK_STEPS) if (range <= limit) return step;
-  return MARK_STEP_BEYOND;
+function markStep(f: Formatter, range: number): number {
+  const { steps, beyond } = MARK_SCALES[f.system];
+  for (const [limit, step] of steps) if (range <= limit) return step;
+  return beyond;
 }
 
 /**
@@ -672,20 +690,20 @@ export function paintForward(surface: Surface, input: ScreenInput): void {
   });
   ctx.strokeStyle = SCREEN.ring;
   ctx.setLineDash([2, 5]);
-  const step = markStep(P.R);
-  for (let m = step; m <= P.R; m += step) {
+  const step = markStep(f, f.shown(P.R));
+  for (const { value, at } of marks(f, step, f.shown(P.R), step)) {
     ctx.beginPath();
-    ctx.arc(ox, oy, m * s, 0, Math.PI / 2);
+    ctx.arc(ox, oy, at * s, 0, Math.PI / 2);
     ctx.stroke();
-    label(ctx, font, `${m} m`, ox + m * s + 4, oy + 12);
+    label(ctx, font, `${value} ${f.unit}`, ox + at * s + 4, oy + 12);
   }
   ctx.setLineDash([]);
-  label(ctx, font, `bottom ${f.fmt(P.d)} m`, W - 6, oy + (P.d - P.zt) * s - 6, "right");
+  label(ctx, font, `bottom ${f.m(P.d)}`, W - 6, oy + (P.d - P.zt) * s - 6, "right");
   if (fwd) {
     label(
       ctx,
       font,
-      `fish ${f.fmt(fwd.dx)} m ahead, ${f.fmt(fwd.dz)} m deep`,
+      `fish ${f.m(fwd.dx)} ahead, ${f.m(fwd.dz)} deep`,
       Math.min(ox + fwd.dx * s + 8, W - 190),
       oy + (fwd.dz - P.zt) * s - 10,
     );
@@ -724,19 +742,12 @@ export function paintDown(surface: Surface, input: ScreenInput): void {
   });
   label(ctx, font, "port", 8, H - 8);
   label(ctx, font, "starboard", W - 8, H - 8, "right");
-  label(
-    ctx,
-    font,
-    `bottom ${f.fmt(P.d)} m`,
-    cx,
-    Math.min(oy + (P.d - P.zt) * s - 6, H - 24),
-    "center",
-  );
+  label(ctx, font, `bottom ${f.m(P.d)}`, cx, Math.min(oy + (P.d - P.zt) * s - 6, H - 24), "center");
   if (down) {
     label(
       ctx,
       font,
-      `fish ${f.fmt(down.dz)} m deep`,
+      `fish ${f.m(down.dz)} deep`,
       cx + down.dy * s + 8,
       oy + (down.dz - P.zt) * s - 10,
     );
@@ -789,12 +800,12 @@ function paintFlatScreen(surface: Surface, input: ScreenInput, wide: boolean): v
   });
   ctx.strokeStyle = SCREEN.ring;
   ctx.setLineDash([2, 5]);
-  const step = markStep(P.R);
-  for (let m = step; m <= P.R; m += step) {
+  const step = markStep(f, f.shown(P.R));
+  for (const { value, at } of marks(f, step, f.shown(P.R), step)) {
     ctx.beginPath();
-    ctx.arc(cx, oy, m * s, -Math.PI / 2 - half, -Math.PI / 2 + half);
+    ctx.arc(cx, oy, at * s, -Math.PI / 2 - half, -Math.PI / 2 + half);
     ctx.stroke();
-    label(ctx, font, `${m} m`, cx + 4, oy - m * s + 12);
+    label(ctx, font, `${value} ${f.unit}`, cx + 4, oy - at * s + 12);
   }
   ctx.setLineDash([]);
   ctx.fillStyle = SCREEN.text;
@@ -802,13 +813,13 @@ function paintFlatScreen(surface: Surface, input: ScreenInput, wide: boolean): v
   ctx.arc(cx, oy, 3, 0, 7);
   ctx.fill();
   if (Number.isFinite(lo) && lo <= P.R) {
-    label(ctx, font, `bottom starts ${f.fmt(lo)} m`, W - 8, Math.max(oy - lo * s + 4, 14), "right");
+    label(ctx, font, `bottom starts ${f.m(lo)}`, W - 8, Math.max(oy - lo * s + 4, 14), "right");
   }
   if (shown) {
     label(
       ctx,
       font,
-      `fish ${f.fmt(shown.rf)} m`,
+      `fish ${f.m(shown.rf)}`,
       Math.min(cx + shown.du * s + 8, W - 80),
       oy - shown.dw * s - 8,
     );
@@ -1019,7 +1030,7 @@ function scan(mode: BeamMode, B: Beam, W: number, fr: Frame, marker: Marker | nu
  * which is the same picture for an opaque colour that `parseColour` reads.
  */
 export function paintBeam(mode: BeamMode, surface: Surface, input: BeamPaintInput): void {
-  const { settings: a, eq } = input;
+  const { settings: a, eq, fmt: f } = input;
   if (faultOf(a, eq) !== "" || (mode === "W" && !eq.atw)) return;
   const B = beamOf(a);
   const W = surface.width;
@@ -1093,15 +1104,16 @@ export function paintBeam(mode: BeamMode, surface: Surface, input: BeamPaintInpu
   ctx.fillText("top view", 4, sideH + 14);
   ctx.textAlign = "center";
   ctx.font = `10px ${style(FONT_DATA)}`;
-  const step = markStep(B.R);
+  const reach = f.shown(B.R);
+  const step = markStep(f, reach);
   ctx.strokeStyle = line;
   ctx.lineWidth = 0.6;
-  for (let m = -Math.floor(B.R / step) * step; m <= B.R; m += step) {
+  for (const { value, at } of marks(f, -Math.floor(reach / step) * step, reach, step)) {
     ctx.beginPath();
-    ctx.moveTo(XS(m), H - 14);
-    ctx.lineTo(XS(m), H - 10);
+    ctx.moveTo(XS(at), H - 14);
+    ctx.lineTo(XS(at), H - 10);
     ctx.stroke();
-    ctx.fillText(`${m}`, XS(m), H - 1);
+    ctx.fillText(`${value}`, XS(at), H - 1);
   }
   ctx.beginPath();
   ctx.moveTo(0, H - 12);
@@ -1128,17 +1140,17 @@ export function beamView(mode: BeamMode, width: number, input: BeamInput): Secti
   let txt: string;
   if (!Number.isFinite(fx0)) txt = "Doesn't reach the bottom at this depth and range.";
   else if (mode === "F") {
-    const from = fx0 < 0 ? `${f.fmt(-fx0)} m behind` : `${f.fmt(fx0)} m ahead`;
-    txt = `Hits the bottom from ${from} to ${f.fmt(fx1)} m ahead, up to ${f.fmt(2 * fw)} m wide.`;
+    const from = fx0 < 0 ? `${f.m(-fx0)} behind` : `${f.m(fx0)} ahead`;
+    txt = `Hits the bottom from ${from} to ${f.m(fx1)} ahead, up to ${f.m(2 * fw)} wide.`;
   } else if (mode === "D") {
-    txt = `Hits the bottom in a strip ${f.fmt(2 * fw)} m wide side to side and ${f.fmt(fx1 - fx0)} m long.`;
+    txt = `Hits the bottom in a strip ${f.m(2 * fw)} wide side to side and ${f.m(fx1 - fx0)} long.`;
   } else {
     const h1 = B.H / Math.tan(B.sb + B.ht);
     const rmax = Math.sqrt(Math.max(B.R * B.R - B.H * B.H, 0));
     const h2 = B.sb - B.ht > 0 ? Math.min(B.H / Math.tan(B.sb - B.ht), rmax) : rmax;
     const across =
       mode === "W" ? Math.min((4 * B.hw * 180) / Math.PI, 360) : (2 * B.hw * 180) / Math.PI;
-    txt = `Hits the bottom in a band ${f.fmt(h1)} to ${f.fmt(h2)} m out from the transducer, across ${f.num(across, 0)}°.`;
+    txt = `Hits the bottom in a band ${f.len(h1)} to ${f.m(h2)} out from the transducer, across ${f.num(across, 0)}°.`;
   }
   return {
     [BEAM_LINE[mode]]: {

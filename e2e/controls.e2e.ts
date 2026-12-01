@@ -9,8 +9,8 @@ test.describe("the steppers", () => {
     await settled(page);
   });
 
-  const plus = (id: string) => `.stepper button[data-for="${id}"]:last-child`;
-  const minus = (id: string) => `.stepper button[data-for="${id}"]:first-child`;
+  const plus = (id: string) => `#sec-set .stepper button[data-for="${id}"]:last-child`;
+  const minus = (id: string) => `#sec-set .stepper button[data-for="${id}"]:first-child`;
 
   test("add and take away the step of their field and the page follows", async ({ page }) => {
     await page.locator(plus("dep")).click();
@@ -62,9 +62,9 @@ test.describe("in a locale with decimal commas", () => {
     await page.locator("#dep").fill("12,5");
     await settled(page);
     await expect(page.locator("#ctx-ls")).toContainText("Depth 12,5 m");
-    await page.locator('.stepper button[data-for="dep"]:last-child').click();
+    await page.locator('#sec-set .stepper button[data-for="dep"]:last-child').click();
     await expect(page.locator("#dep")).toHaveValue("13");
-    await page.locator('.stepper button[data-for="dep"]:first-child').click();
+    await page.locator('#sec-set .stepper button[data-for="dep"]:first-child').click();
     await expect(page.locator("#dep")).toHaveValue("12,5");
     await page.locator('.stepper button[data-for="zt"]:last-child').click();
     await expect(page.locator("#zt")).toHaveValue("0,6");
@@ -79,6 +79,7 @@ test.describe("the buttons that choose one of several", () => {
   });
 
   test("the shadow tool of SideScan", async ({ page }) => {
+    await openSection(page, "ss");
     await page.locator('#ssmode button[data-v="susp"]').click();
     await expect(page.locator('#ssmode button[data-v="susp"]')).toHaveAttribute(
       "aria-pressed",
@@ -95,9 +96,11 @@ test.describe("the buttons that choose one of several", () => {
   });
 
   test("the frequencies of SideScan, 2D and DownScan", async ({ page }) => {
+    await openSection(page, "ss");
     await page.locator("#ssf button").nth(1).click();
     await expect(page.locator("#ssf button").nth(1)).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("#ssb-res dd").first()).toContainText("1075 kHz CHIRP, 36° fan");
+    await openSection(page, "vs");
     await page.locator("#f2d button").nth(1).click();
     await expect(page.locator("#cap-2d")).toHaveText("2D sonar High CHIRP 200 kHz, 20° cone");
     await expect(page.locator("#o-cone")).toHaveText("3.5 m across");
@@ -109,6 +112,7 @@ test.describe("the buttons that choose one of several", () => {
   });
 
   test("the bottom and the beam of Light and shadow", async ({ page }) => {
+    await openSection(page, "ls");
     const before = await page.locator("#ls-svg").innerHTML();
     await page.locator('#lsb button[data-v="drop"]').click();
     await expect(page.locator('#lsb button[data-v="drop"]')).toHaveAttribute(
@@ -127,6 +131,7 @@ test.describe("the buttons that choose one of several", () => {
   });
 
   test("the screen of Distance behind the boat", async ({ page }) => {
+    await openSection(page, "db");
     await page.locator('#dbt button[data-v="vs"]').click();
     await expect(page.locator('#dbt button[data-v="vs"]')).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("#frac-l")).toHaveText("Echo's distance from the right edge");
@@ -318,12 +323,13 @@ test.describe("the transducers", () => {
   });
 
   test("a section that a setting stops says which setting", async ({ page }) => {
-    await openSection(page, "ss");
-    await openSection(page, "vs");
     await page.locator("#dep").fill("");
+    await openSection(page, "ss");
     await expect(page.locator("#ss-serr")).toHaveText("Fix the depth in Settings.");
+    await openSection(page, "vs");
     await expect(page.locator("#vs-serr")).toHaveText("Fix the depth in Settings.");
     await page.locator("#dep").fill("10");
+    await openSection(page, "ss");
     await expect(page.locator("#ss-serr")).toBeHidden();
     await page.locator("#ssr").fill("0");
     await expect(page.locator("#ss-serr")).toHaveText("Fix the SideScan range in Settings.");
@@ -401,45 +407,34 @@ test.describe("the buttons of the page", () => {
     await expect(page.locator('details[data-sub="ang-h"]')).not.toHaveAttribute("open", "");
   });
 
-  test("Expand all and Collapse all open and close every section and card, but for the beam angles", async ({
+  test("Expand all and Collapse all open and close every card, but for the beam angles, and no section", async ({
     page,
   }) => {
     await page.goto("/");
     await settled(page);
     await page.locator('button[data-all="1"]').click();
     await settled(page);
-    expect(
-      await page
-        .locator("details.sec")
-        .evaluateAll((all) => all.every((d) => (d as HTMLDetailsElement).open)),
-    ).toBe(true);
     await expect(page.locator('details[data-sub="ang-h"]')).not.toHaveAttribute("open", "");
     expect(
       await page
         .locator("details.sub:not([data-guard])")
         .evaluateAll((all) => all.every((d) => (d as HTMLDetailsElement).open)),
     ).toBe(true);
+    await openSection(page, "ss");
     await expect(page.locator("#out-x")).toHaveText("17.3 m");
     await page.locator('button[data-all="0"]').click();
     await settled(page);
     expect(
       await page
-        .locator("details.sec, details.sub")
+        .locator("details.sub")
         .evaluateAll((all) => all.some((d) => (d as HTMLDetailsElement).open)),
     ).toBe(false);
-    await expect
-      .poll(async () => (await saved(page)).ui.open)
-      .toEqual({
-        set: false,
-        ls: false,
-        ss: false,
-        vs: false,
-        at: false,
-        cmp: false,
-        db: false,
-        data: false,
-        math: false,
-      });
+    // A section is shown by its tab and is never closed: the sections stay open.
+    expect(
+      await page
+        .locator("details.sec")
+        .evaluateAll((all) => all.every((d) => (d as HTMLDetailsElement).open)),
+    ).toBe(true);
   });
 
   test("the buttons of a section open and close its cards without closing the section", async ({
@@ -460,18 +455,20 @@ test.describe("the buttons of the page", () => {
         .locator("#sec-ss details.sub")
         .evaluateAll((all) => all.every((d) => (d as HTMLDetailsElement).open)),
     ).toBe(true);
-    // On a closed section, Expand section opens it too.
+    // The cards of another section close and open with its own buttons, and draw when they open.
+    await openSection(page, "vs");
+    await page.locator('#sec-vs button[data-secall="0"]').click();
     await page.locator('#sec-vs button[data-secall="1"]').click();
     await expect(page.locator("#sec-vs")).toHaveAttribute("open", "");
     await expect(page.locator("#o-cone")).toHaveText("9.3 m across");
   });
 
-  test("Change in Settings opens Settings", async ({ page }) => {
-    await gotoAllOpen(page);
-    await page.locator("#sec-set > summary .st").click();
-    await expect(page.locator("#sec-set")).not.toHaveAttribute("open", "");
+  test("Change in Settings takes the page to the Settings tab", async ({ page }) => {
+    await page.goto("/");
+    await openSection(page, "db");
+    await expect(page.locator("#tab-set")).toHaveAttribute("aria-selected", "false");
     await page.locator("#ctx-db button[data-goto]").click();
-    await expect(page.locator("#sec-set")).toHaveAttribute("open", "");
+    await expect(page.locator("#tab-set")).toHaveAttribute("aria-selected", "true");
     await expect(page.locator("#sec-set")).toBeInViewport();
   });
 });

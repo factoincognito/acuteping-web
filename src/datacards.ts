@@ -135,7 +135,7 @@ const named = (c: Pick<ConeData, "n" | "f">): string => (c.n ? `${c.n} ` : "") +
 
 /** The cards of every transducer and live sonar, with the figures of each (`buildData`, lines 1517 to 1544). */
 function cards(fmt: Formatter): Card[] {
-  const metres = (m: number): string => `${fmt.num(m, 0)} m`;
+  const metres = (m: number): string => fmt.mNum(m, 0);
   const list: Card[] = [];
   for (const [k, P] of Object.entries(IMG_RATED)) {
     const who = P.label;

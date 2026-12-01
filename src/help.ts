@@ -8,6 +8,7 @@
  * buttons (`addQM`, line 1735), the label's text and the dialog are the shell's.
  */
 import { rad } from "./format";
+import { speedLabel } from "./settings";
 import type { DataRow, Formatter, Names, SectionView, Settings } from "./types";
 
 /** The elements the dialog's views write. */
@@ -231,7 +232,7 @@ const HELP: Readonly<Record<string, Topic>> = {
       const H = vOr(c.a.dep, 10);
       let g = hsurf(22) + hboatSide(150, 22) + hdot(150, 30) + hbottom(170);
       g +=
-        hdim(210, 30, 210, 170, `${c.fmt.fmt(H)} m`, null, [26, 4]) +
+        hdim(210, 30, 210, 170, `${c.fmt.m(H)}`, null, [26, 4]) +
         hl(150, 30, 210, 30, "var(--muted)", 0.8, "2 3");
       g += ht(158, 46, "transducer face");
       return hsvg(196, g);
@@ -255,7 +256,7 @@ const HELP: Readonly<Record<string, Topic>> = {
       g += ht(
         170,
         110,
-        `${c.fmt.fmt(c.a.sog)} ${c.a.sogu === "kn" ? "kn" : "km/h"} = ${c.fmt.num(ms, 2)} m every second`,
+        `${c.fmt.fmt(c.a.sog)} ${speedLabel(c.a.sogu)} = ${c.fmt.lenNum(ms, 2)} ${c.fmt.unit} every second`,
         "middle",
         "var(--fg)",
         12,
@@ -287,7 +288,7 @@ const HELP: Readonly<Record<string, Topic>> = {
       g += hclip(bot, wg) + hsurf(top, true) + hboatBehind(cx, top) + hbottom(bot);
       const e = hpt(cx, top, o + 3, R * sc);
       g +=
-        hdim(cx, top + 2, e[0], e[1], `${c.fmt.fmt(R)} m`, null, [30, 18]) +
+        hdim(cx, top + 2, e[0], e[1], `${c.fmt.m(R)}`, null, [30, 18]) +
         ht(
           cx + 4,
           bot + 22,
@@ -322,7 +323,7 @@ const HELP: Readonly<Record<string, Topic>> = {
         0.12,
       );
       const e = hpt(cx, top + 6, Math.max(fa - hw, 0) + 6, R * sc * 0.9);
-      g += hdim(cx, top + 6, e[0], e[1], `${c.fmt.fmt(R)} m`, null, [0, -10]);
+      g += hdim(cx, top + 6, e[0], e[1], `${c.fmt.m(R)}`, null, [0, -10]);
       g += ht(8, 16, "from the side, Forward view", "start");
       return hsvg(top + R * sc * 0.9 + 20, g);
     },
@@ -338,7 +339,7 @@ const HELP: Readonly<Record<string, Topic>> = {
       g +=
         hl(200, 40, 200, y, "var(--fg)", 3) +
         hdot(200, y) +
-        hdim(240, 40, 240, y, `${c.fmt.fmt(z)} m`, null, [26, 4]) +
+        hdim(240, 40, 240, y, `${c.fmt.m(z)}`, null, [26, 4]) +
         ht(208, y + 16, "transducer on the pole");
       return hsvg(Math.max(y + 40, 110), g);
     },
@@ -444,7 +445,7 @@ const HELP: Readonly<Record<string, Topic>> = {
         hl(20, top + 4 + M * sc, HW - 20, top + 4 + M * sc, "var(--accent)", 1.4, "6 4") +
         ht(HW - 22, top + M * sc, "deepest it finds the bottom", "end", "var(--accent)");
       g +=
-        hdim(76, top + 4, 76, top + 4 + M * sc, `${c.fmt.fmt(M)} m`, null, [-38, 4]) +
+        hdim(76, top + 4, 76, top + 4 + M * sc, `${c.fmt.m(M)}`, null, [-38, 4]) +
         ht(cx, top + M * sc + 30, "deeper than this: no reliable bottom", "middle", "var(--muted)");
       return hsvg(top + M * sc + 44, g);
     },
@@ -480,7 +481,7 @@ const HELP: Readonly<Record<string, Topic>> = {
         top + 4 + H * sc + 18,
         cx + hwid,
         top + 4 + H * sc + 18,
-        `${c.fmt.fmt(2 * H * Math.tan(rad(v / 2)))} m`,
+        `${c.fmt.m(2 * H * Math.tan(rad(v / 2)))}`,
         null,
         [0, 16],
       );

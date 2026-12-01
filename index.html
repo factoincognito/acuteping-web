@@ -101,6 +101,8 @@ button:focus-visible, select:focus-visible, input[type=checkbox]:focus-visible {
 .chip .sw { width: 18px; flex: none; }
 .bgrp { display: grid; gap: 6px; }
 .pagebtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 0.75rem; }
+.unitsw { min-width: 11rem; }
+.unitsw button { min-height: 40px; }
 .secbtns { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 0.45rem; }
 .mini { font: inherit; font-size: 0.78rem; padding: 4px 10px; min-height: 32px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
 .mini:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -173,14 +175,30 @@ details.sub[open] > summary .lock { display: none; }
 .dspfig a { color: var(--accent); }
 .dsp-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .dsp-acts .btn, .dlg .dsp-acts a.btn { text-decoration: none; display: inline-flex; align-items: center; color: var(--fg); user-select: none; }
-.qm { font: inherit; font-size: 0.75rem; font-weight: 700; width: 22px; height: 22px; min-height: 0; padding: 0; margin-left: 6px; border-radius: 50%; border: 1.5px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; vertical-align: middle; line-height: 1; display: inline-grid; place-items: center; }
-.qm:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.qm, .proseq { font: inherit; font-size: 0.75rem; font-weight: 700; width: 22px; height: 22px; min-height: 0; padding: 0; margin-left: 6px; border-radius: 50%; border: 1.5px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; vertical-align: middle; line-height: 1; display: inline-grid; place-items: center; }
+.qm:focus-visible, .proseq:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #help-fig svg { background: var(--bg); border-radius: 8px; }
 ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.5rem; font-size: 0.9rem; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.85rem; }
 .legend span { display: flex; align-items: center; gap: 8px; }
 .legend i { width: 26px; display: inline-block; border-top: 2.5px solid var(--fg); }
 svg.fig { width: 100%; height: auto; display: block; }
+.figstack { position: relative; }
+.figstack > svg.over { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.mythnote { margin: 0; font-size: 0.85rem; color: var(--bad); display: flex; align-items: center; gap: 8px; }
+.mythnote::before { content: ""; width: 26px; flex: none; border-top: 2.5px dashed var(--bad); }
+.dockcard { border-left: 3px solid var(--accent); padding-left: 0.8rem; }
+.setup { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.8rem; margin: 0 0 0.6rem; font-size: 0.9rem; }
+.setup b { font-weight: 600; }
+.setup .setup-t { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.tabs { position: relative; display: flex; flex-wrap: nowrap; gap: 2px; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; border-bottom: 1px solid var(--line); margin-bottom: 0.9rem; }
+.tabs [role=tab] { flex: none; white-space: nowrap; font: inherit; font-size: 0.92rem; padding: 0.55rem 0.85rem; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); cursor: pointer; }
+.tabs [role=tab][aria-selected=true] { background: var(--surface); border-color: var(--line); color: var(--fg); font-weight: 600; margin-bottom: -1px; padding-bottom: calc(0.55rem + 1px); box-shadow: inset 0 3px 0 var(--accent); }
+.tabs [role=tab]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#lab details.sec.off { display: none; }
+#lab details.sec > summary { cursor: default; grid-template-columns: minmax(0, 1fr); }
+#lab details.sec > summary::after { display: none; }
+.dockcard ol { margin: 0.3rem 0 0.6rem; padding-left: 1.2rem; }
 canvas.scr { width: 100%; height: auto; display: block; border-radius: 6px; image-rendering: pixelated; background: #06101c; }
 canvas.bv { width: 100%; height: auto; display: block; }
 .tbl { overflow-x: auto; }
@@ -213,6 +231,25 @@ footer { font-size: 0.8rem; color: var(--muted); display: grid; gap: 0.4rem; pad
 footer p, footer ul { margin: 0; max-width: 65ch; }
 footer ul { padding-left: 1.1rem; display: grid; gap: 0.2rem; }
 footer b { color: var(--fg); font-weight: 500; }
+/* Quick Boat and Full Lab: the pinned panels, the stars and the "?" of the long texts. */
+.lab, .qb, .qbstack { display: grid; gap: 0.75rem; min-width: 0; }
+.modesw { flex: 1 1 100%; }
+.qbbar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.2rem 0.75rem; }
+.qbcount { font-family: var(--font-display); font-weight: 500; font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.qbempty p { margin: 0; }
+.qbnotice { display: grid; justify-items: start; gap: 0.4rem; }
+.star { flex: none; min-width: 44px; min-height: 44px; margin: -12px -6px -12px auto; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 1.35rem; line-height: 1; cursor: pointer; }
+.star[aria-pressed="true"] { color: var(--accent); }
+.star:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 8px; }
+details.sub > summary .lock + .star { margin-left: 0; }
+.proseq { display: none; justify-self: start; margin-left: 0; }
+.qb .proseq { display: inline-block; }
+.qb p.hint[data-prose] { display: none; }
+.herin { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.9rem; }
+.hero .stepper input { font-size: 1.8rem; }
+.hero .stepper button { min-height: 60px; font-size: 1.8rem; }
+.hero .stepper .unit { font-size: 1.1rem; }
+.hero .readout .big { font-size: 3rem; }
 @media (prefers-reduced-motion: no-preference) { details.sec > summary::after { transition: transform 0.15s; } }
 </style>
 </head>
@@ -222,9 +259,25 @@ footer b { color: var(--fg); font-weight: 500; }
   <header>
     <h1>Sonar Geometry Calculator</h1>
     <p>Side imaging, down imaging, 2D and live sonar geometry in one place. Pick your transducers, depth and beam angles once in Settings; every section uses them.</p>
-    <div class="pagebtns"><button type="button" class="btn" data-all="0">Collapse all</button><button type="button" class="btn" data-all="1">Expand all</button></div>
+    <div class="pagebtns">
+      <div class="segn modesw" role="group" aria-label="View"><button type="button" data-mode="quick" aria-pressed="true">Quick Boat</button><button type="button" data-mode="lab" aria-pressed="false">Full Lab</button></div>
+      <div class="segn unitsw" role="group" aria-label="Units"><button type="button" data-units="metric" aria-pressed="true">m · kn</button><button type="button" data-units="imperial" aria-pressed="false">ft · mph</button></div>
+      <button type="button" class="btn" data-all="0" data-labonly hidden>Collapse all</button><button type="button" class="btn" data-all="1" data-labonly hidden>Expand all</button>
+    </div>
   </header>
 
+  <!-- ============ QUICK BOAT: the pinned panels ============ -->
+  <main class="qb" id="qb" aria-label="Quick Boat">
+    <div class="qbbar"><span class="qbcount" id="qb-count" aria-live="polite">Nothing pinned</span><span class="hint">Panels are pinned with their star in Full Lab, and unpinned with the star here.</span></div>
+    <div class="qbnotice" id="qb-notice" aria-live="polite" hidden></div>
+    <div class="qbstack" id="qb-stack"></div>
+    <div class="panel qbempty" id="qb-empty" hidden>
+      <p>Nothing is pinned to Quick Boat. Open Full Lab and tap the star of a panel to pin it here.</p>
+      <button type="button" class="btn" data-mode="lab">Open Full Lab</button>
+    </div>
+  </main>
+
+  <!-- The dialogs are children of the page, not of either view, so they show in both. -->
   <dialog id="ang-dlg" class="dlg" aria-labelledby="ang-dlg-h">
     <form method="dialog">
       <p class="dlg-h" id="ang-dlg-h">Open the beam angles?</p>
@@ -273,6 +326,19 @@ footer b { color: var(--fg); font-weight: 500; }
     </form>
   </dialog>
 
+  <div class="lab" id="lab">
+  <p class="setup" id="setup"><b>Your setup</b><span class="setup-t" id="setup-text"></span><button type="button" class="mini" id="setup-edit" data-goto>Edit</button></p>
+  <div class="tabs" id="tabs" role="tablist" aria-label="Sections of Full Lab">
+    <button type="button" role="tab" id="tab-set" data-tab="set" aria-controls="sec-set" aria-selected="true">Settings</button>
+    <button type="button" role="tab" id="tab-ls" data-tab="ls" aria-controls="sec-ls" aria-selected="false" tabindex="-1">Light</button>
+    <button type="button" role="tab" id="tab-ss" data-tab="ss" aria-controls="sec-ss" aria-selected="false" tabindex="-1"><span data-n="side">SideScan</span></button>
+    <button type="button" role="tab" id="tab-vs" data-tab="vs" aria-controls="sec-vs" aria-selected="false" tabindex="-1">2D &amp; <span data-n="down">DownScan</span></button>
+    <button type="button" role="tab" id="tab-at" data-tab="at" aria-controls="sec-at" aria-selected="false" tabindex="-1"><span data-n="live">ActiveTarget 2</span></button>
+    <button type="button" role="tab" id="tab-cmp" data-tab="cmp" aria-controls="sec-cmp" aria-selected="false" tabindex="-1">All beams</button>
+    <button type="button" role="tab" id="tab-db" data-tab="db" aria-controls="sec-db" aria-selected="false" tabindex="-1">Behind the boat</button>
+    <button type="button" role="tab" id="tab-data" data-tab="data" aria-controls="sec-data" aria-selected="false" tabindex="-1">Data</button>
+    <button type="button" role="tab" id="tab-math" data-tab="math" aria-controls="sec-math" aria-selected="false" tabindex="-1">Math</button>
+  </div>
   <!-- ============ SETTINGS ============ -->
   <details class="sec" id="sec-set" data-sec="set">
     <summary><span class="st">Settings</span><span class="sd">Your sonars, depth, speed, ranges and every beam angle the page uses</span><span class="secbtns"><button type="button" class="mini" data-secall="0">Collapse section</button><button type="button" class="mini" data-secall="1">Expand section</button></span></summary>
@@ -325,6 +391,11 @@ footer b { color: var(--fg); font-weight: 500; }
           <summary><span class="eyebrow" id="cond-h">On the water</span></summary>
           <div class="subb">
         <div class="field">
+          <label for="units">Units</label>
+          <select id="units" class="sel" data-save><option value="metric" selected>Metric: m, kn</option><option value="imperial">Imperial: ft, mph</option></select>
+          <p class="hint">Every length and speed on the page is shown in this unit. What you type is read in it too.</p>
+        </div>
+        <div class="field">
           <label for="dep">Depth under the transducer</label>
           <div class="stepper"><button type="button" data-for="dep" data-step="-0.5" aria-label="Decrease depth">−</button><div class="box"><input id="dep" type="text" inputmode="decimal" autocomplete="off" value="10" data-save><span class="unit">m</span></div><button type="button" data-for="dep" data-step="0.5" aria-label="Increase depth">+</button></div>
           <p class="hint">The bottom depth below the transducer face, used by every section. If your display's depth is offset to the surface or the keel, remove the offset first.</p>
@@ -332,7 +403,7 @@ footer b { color: var(--fg); font-weight: 500; }
         </div>
         <div class="field">
           <label for="sog">Speed over ground (SOG)</label>
-          <div class="stepper"><button type="button" data-for="sog" data-step="-0.5" aria-label="Decrease speed">−</button><div class="box"><input id="sog" type="text" inputmode="decimal" autocomplete="off" value="2" data-save><select id="sogu" aria-label="Speed unit" data-save><option value="kmh">km/h</option><option value="kn" selected>kn</option></select></div><button type="button" data-for="sog" data-step="0.5" aria-label="Increase speed">+</button></div>
+          <div class="stepper"><button type="button" data-for="sog" data-step="-0.5" aria-label="Decrease speed">−</button><div class="box"><input id="sog" type="text" inputmode="decimal" autocomplete="off" value="2" data-save><select id="sogu" aria-label="Speed unit" data-save><option value="kmh">km/h</option><option value="kn" selected>kn</option><option value="mph" hidden disabled>mph</option></select></div><button type="button" data-for="sog" data-step="0.5" aria-label="Increase speed">+</button></div>
           <p class="hint">Used for fish arches, the simulated 2D and <span data-n="down">DownScan</span> screens, and distance behind the boat.</p>
           <p class="err" id="sog-err" hidden></p>
         </div>
@@ -434,6 +505,42 @@ footer b { color: var(--fg); font-weight: 500; }
       <p class="ctx" id="ctx-ss"></p>
       <p class="err" id="ss-serr" hidden></p>
 
+      <section class="panel hero" aria-labelledby="hero-h">
+        <details class="sub" open data-sub="hero-ss">
+          <summary><span class="eyebrow" id="hero-h">SideScan: true casting distance</span></summary>
+          <div class="subb">
+        <div class="herin">
+          <div class="field">
+            <label for="hero-dep">Depth</label>
+            <div class="stepper"><button type="button" data-for="dep" data-step="-0.5" aria-label="Decrease depth">−</button><div class="box"><input id="hero-dep" type="text" inputmode="decimal" autocomplete="off" aria-label="Depth under the transducer"><span class="unit" data-len-unit>m</span></div><button type="button" data-for="dep" data-step="0.5" aria-label="Increase depth">+</button></div>
+            <p class="err" id="hero-dep-err" hidden></p>
+          </div>
+          <div class="field">
+            <label for="hero-ssr">Distance on screen</label>
+            <div class="stepper"><button type="button" data-for="ssR" data-step="-0.5" aria-label="Decrease screen distance">−</button><div class="box"><input id="hero-ssr" type="text" inputmode="decimal" autocomplete="off" aria-label="Distance on screen"><span class="unit" data-len-unit>m</span></div><button type="button" data-for="ssR" data-step="0.5" aria-label="Increase screen distance">+</button></div>
+            <p class="err" id="hero-ssr-err" hidden></p>
+          </div>
+        </div>
+        <p class="err" id="hero-serr" hidden></p>
+        <div class="readout" aria-live="polite">
+          <span class="label" id="hero-label">Horizontal distance to target on the bottom</span>
+          <span class="big" id="hero-x">—</span>
+          <p class="note" id="hero-note" hidden></p>
+        </div>
+        <dl class="compare" id="hero-compare">
+          <div><dt>Screen distance as is</dt><dd id="hero-c1"></dd></div>
+          <div><dt>Screen distance − depth</dt><dd id="hero-c2"></dd></div>
+        </dl>
+        <div class="figstack">
+          <svg id="hero-sketch" class="fig" viewBox="0 0 320 172" role="img" aria-label="Cross-section of the transducer, bottom and target"></svg>
+          <svg id="hero-sketch-myth" class="fig over" viewBox="0 0 320 172" aria-hidden="true"></svg>
+        </div>
+        <p class="mythnote" id="hero-myth-note" hidden></p>
+        <svg id="hero-err" class="fig" viewBox="0 0 340 250" role="img" aria-label="Error of both shortcuts versus screen distance"></svg>
+          </div>
+        </details>
+      </section>
+
       <section class="panel" aria-labelledby="in-h">
         <details class="sub" open data-sub="in-h">
           <summary><span class="eyebrow" id="in-h">Reading</span></summary>
@@ -452,7 +559,53 @@ footer b { color: var(--fg); font-weight: 500; }
           <div><dt>Screen distance as is</dt><dd id="c1"></dd></div>
           <div><dt>Screen distance − depth</dt><dd id="c2"></dd></div>
         </dl>
-        <svg id="sketch" class="fig" viewBox="0 0 320 172" role="img" aria-label="Cross-section of the transducer, bottom and target"></svg>
+        <div class="figstack">
+          <svg id="sketch" class="fig" viewBox="0 0 320 172" role="img" aria-label="Cross-section of the transducer, bottom and target"></svg>
+          <svg id="sketch-myth" class="fig over" viewBox="0 0 320 172" aria-hidden="true"></svg>
+        </div>
+        <p class="mythnote" id="myth-note" hidden></p>
+          </div>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="reach-h">
+        <details class="sub" open data-sub="reach-h">
+          <summary><span class="eyebrow" id="reach-h">Boat and rod reach</span></summary>
+          <div class="subb">
+        <p class="hint">Where Zone 1 (screen distance up to 1.25 × depth, which is out to 0.75 × depth along the bottom) ends compared with where your rod tip is. The rod tip is the standing offset plus the rod held level, measured from the centreline of the boat where the transducer is.</p>
+        <div class="field">
+          <label for="rbw">Boat width</label>
+          <div class="stepper"><button type="button" data-for="rbw" data-step="-0.5" aria-label="Decrease boat width">−</button><div class="box"><input id="rbw" type="text" inputmode="decimal" autocomplete="off" value="3" data-save><span class="unit">m</span></div><button type="button" data-for="rbw" data-step="0.5" aria-label="Increase boat width">+</button></div>
+        </div>
+        <div class="field">
+          <label for="rof">Standing offset from the centreline</label>
+          <div class="stepper"><button type="button" data-for="rof" data-step="-0.1" aria-label="Decrease standing offset">−</button><div class="box"><input id="rof" type="text" inputmode="decimal" autocomplete="off" value="1" data-save><span class="unit">m</span></div><button type="button" data-for="rof" data-step="0.1" aria-label="Increase standing offset">+</button></div>
+        </div>
+        <div class="field">
+          <label for="rrod">Rod length</label>
+          <div class="stepper"><button type="button" data-for="rrod" data-step="-0.1" aria-label="Decrease rod length">−</button><div class="box"><input id="rrod" type="text" inputmode="decimal" autocomplete="off" value="2.74" data-save><span class="unit">m</span></div><button type="button" data-for="rrod" data-step="0.1" aria-label="Increase rod length">+</button></div>
+        </div>
+        <p class="err" id="reach-err" hidden></p>
+        <svg class="fig" id="reach-svg" viewBox="0 0 320 150" role="img" aria-label="The boat from above with the rod tip and Zone 1 on the bottom, to one scale"></svg>
+        <dl class="compare" id="reach-res"></dl>
+        <p class="note" id="reach-note" hidden></p>
+        <p class="note" id="reach-cast" hidden></p>
+          </div>
+        </details>
+      </section>
+
+      <section class="panel dockcard" aria-labelledby="dock-h">
+        <details class="sub" open data-sub="dock-h">
+          <summary><span class="eyebrow" id="dock-h">10-second dock test</span></summary>
+          <div class="subb">
+        <p class="hint">Don't take this page's word for it: check the math on your own unit in 10 seconds.</p>
+        <ol class="hint">
+          <li>Pause SideScan on any boulder or brush pile, and stop the boat with the target abeam: the boat has not moved since the target was at the transducer line.</li>
+          <li>Put the chartplotter cursor directly on the target.</li>
+          <li>Compare the SideScan grid line (the screen distance) with the unit's GPS cursor distance. With the target abeam, the unit's own navigation computer works out the true horizontal distance, and the gap to the screen distance is the error that subtracting the depth would hide. If the boat has moved since the target passed, the distance along the track adds to the cursor distance, and the gap is not that error.</li>
+        </ol>
+        <dl class="compare" id="dock-res" hidden></dl>
+        <p class="hint" id="dock-note">The unit measures the cursor distance from the boat's GPS position, so it also carries the GPS error and the distance from the GPS antenna to the transducer. Figures here use the depth in Settings and the distance on screen in Reading.</p>
           </div>
         </details>
       </section>
@@ -538,8 +691,8 @@ footer b { color: var(--fg); font-weight: 500; }
         <div class="chips" id="err-chips"></div>
         <svg class="fig" id="err-svg" viewBox="0 0 340 250" role="img" aria-label="Error of both shortcuts versus screen distance for depths 1, 3, 5, 8 and 10 m"></svg>
         <div class="readout" style="background:var(--bg);gap:0.35rem">
-          <span class="label">How to read it: 10 m depth, object 20 m out on the screen (marked with dots)</span>
-          <dl class="compare">
+          <span class="label" id="ex-label">How to read it: 10 m depth, object 20 m out on the screen (marked with dots)</span>
+          <dl class="compare" id="ex-rows">
             <div><dt>x-axis = screen (slant) distance</dt><dd>20.0 m</dd></div>
             <div><dt>Solid: 20.0 − error 2.7</dt><dd>= 17.3 m</dd></div>
             <div><dt>Dashed: (20.0 − 10) + error 7.3</dt><dd>= 17.3 m</dd></div>
@@ -714,7 +867,7 @@ footer b { color: var(--fg); font-weight: 500; }
         <p class="hint"><span data-n="live">ActiveTarget</span> sends a fan that is wide in one direction and thin in the other. The screen shows everything inside that thin slice as if it were flat. Anything outside the slice isn't shown at all.</p>
         <div class="tbl"><table id="slice-table" style="font-size:0.85rem"></table></div>
         <svg class="fig" id="slice-svg" viewBox="0 0 340 170" role="img" aria-label="Top view of the Forward slice getting thicker with distance"></svg>
-        <p class="hint">Seen from above in Forward view: the slice gets thicker with distance, 2 × distance × tan(thickness ÷ 2). A fish a few meters to the side of your aim can be outside it close in, but inside it far out.</p>
+        <p class="hint">Seen from above in Forward view: the slice gets thicker with distance, 2 × distance × tan(thickness ÷ 2). A fish <span data-len-word="a few meters" data-ft-word="about 10 feet">a few meters</span> to the side of your aim can be outside it close in, but inside it far out.</p>
           </div>
         </details>
       </section>
@@ -750,7 +903,7 @@ footer b { color: var(--fg); font-weight: 500; }
           <div><dt>Drawn at depth</dt><dd id="dn-z"></dd></div>
         </dl>
         <dl class="results"><div><dt>Worst case, at the slice edge</dt><dd id="edge-err"></dd></div></dl>
-        <p class="hint">In Down view the fan runs side to side, so the fish's distance ahead is what puts it outside the slice. A fish 15 m ahead is far outside a Down slice; it only shows once the boat is almost over it.</p>
+        <p class="hint">In Down view the fan runs side to side, so the fish's distance ahead is what puts it outside the slice. A fish <span data-len="15" data-ft="50">15 m</span> ahead is far outside a Down slice; it only shows once the boat is almost over it.</p>
           </div>
         </details>
       </section>
@@ -970,7 +1123,7 @@ footer b { color: var(--fg); font-weight: 500; }
         </dl>
         <p class="hint">h₁, h₂ = true horizontal distances to where the shadow starts and ends. e = upper edge of the fan below horizontal, w = fan width.</p>
         <p class="mathp">Why the sum of the errors is constant: add the two formulas and the square roots cancel, leaving d. The two shortcuts, x and x − d, are always exactly d apart, and the true horizontal distance always lies between them. Whatever one overshoots, the other undershoots by d minus that amount.</p>
-        <p class="mathp">Example, d = 10 m, x = 20 m: true horizontal √(400 − 100) = 17.3 m. Solid error 20 − 17.3 = 2.7 m, dashed error 17.3 − 10 = 7.3 m, and 2.7 + 7.3 = 10 m = d.</p>
+        <p class="mathp" id="ex-math">Example, d = 10 m, x = 20 m: true horizontal √(400 − 100) = 17.3 m. Solid error 20 − 17.3 = 2.7 m, dashed error 17.3 − 10 = 7.3 m, and 2.7 + 7.3 = 10 m = d.</p>
           </div>
         </details>
       </section>
@@ -1018,6 +1171,7 @@ footer b { color: var(--fg); font-weight: 500; }
       </section>
     </div>
   </details>
+  </div>
 
   <footer>
     <p><b>Assumptions.</b> A flat bottom, a level and steady transducer, and sound travelling in a straight line at the speed your unit uses. Slopes, thermoclines and a wrong depth offset all shift the answers. Real beams fade toward their edges instead of stopping sharply.</p>

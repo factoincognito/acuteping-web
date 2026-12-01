@@ -139,8 +139,20 @@ describe("contextView: the settings a section shows above its tools (lines 275 t
       ],
     ],
     [
-      "a unit that is neither knots nor km/h is shown as km/h",
+      "miles per hour are shown as mph",
       { sogu: "mph" },
+      [
+        SS,
+        "Depth=10.0 m|2D=50° / 20°|DownScan=51° / 30°|SOG=2.0 mph",
+        AT,
+        CMP,
+        "SOG=2.0 mph",
+        DEPTH,
+      ],
+    ],
+    [
+      "a unit that is none of knots, mph and km/h is shown as km/h",
+      { sogu: "mps" },
       [
         SS,
         "Depth=10.0 m|2D=50° / 20°|DownScan=51° / 30°|SOG=2.0 km/h",

@@ -347,7 +347,7 @@ test.describe("the beams of the live sonar", () => {
   });
 
   test("are not drawn at all when the section starts with a wrong setting", async ({ page }) => {
-    await gotoWith(page, { v: { dep: "0" }, ui: { open: { set: true, at: true } } });
+    await gotoWith(page, { v: { dep: "0" }, ui: { tab: "at" } });
     await expect(page.locator("#at-serr")).toHaveText("Fix the depth in Settings.");
     await page.waitForTimeout(300);
     await expect(page.locator("#bvF-t")).toBeEmpty();

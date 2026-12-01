@@ -7,7 +7,7 @@
  * fields and the style are given.
  */
 import { hash, lerpColor, map2d, mapLive } from "./colour";
-import { deg, NO_VALUE, niceRange, rad } from "./format";
+import { deg, marks, NO_VALUE, niceRange, rad, scaleEnd } from "./format";
 import { checkSettings } from "./settings";
 import { combined } from "./transducers";
 import type {
@@ -22,6 +22,7 @@ import type {
   Surface,
   Theme,
   UiState,
+  UnitSystem,
 } from "./types";
 
 /** The elements `coverageView` writes, by id. */
@@ -77,12 +78,13 @@ const FONT_DATA = "--font-data";
 const SCREEN_SECONDS = 20;
 
 /** The messages of the section that name no value, word for word as the earlier page has them. */
-const MESSAGES = {
-  targetDepth: "Enter a target depth greater than 0 m.",
-  side: "Enter a side distance of 0 m or more.",
-  fishDepth: "Enter a fish depth greater than 0 m.",
-  speed: "Enter a speed in Settings.",
-} as const;
+const textsOf = (unit: string) =>
+  ({
+    targetDepth: `Enter a target depth greater than 0 ${unit}.`,
+    side: `Enter a side distance of 0 ${unit} or more.`,
+    fishDepth: `Enter a fish depth greater than 0 ${unit}.`,
+    speed: "Enter a speed in Settings.",
+  }) as const;
 
 /** The frame of the two graphs, in the units of their pictures. */
 const FRAME = { width: 340, left: 38, top: 10, bottom: 180, right: 10 } as const;
@@ -91,19 +93,31 @@ const FRAME = { width: 340, left: 38, top: 10, bottom: 180, right: 10 } as const
  * The steps of the width axis: up to the first number of a pair the axis has
  * steps of the second, in metres.
  */
-const WIDTH_STEPS: readonly (readonly [number, number])[] = [
-  [3, 0.5],
-  [6, 1],
-  [15, 2.5],
-  [30, 5],
-  [60, 10],
-];
+const WIDTH_STEPS = {
+  metric: [
+    [3, 0.5],
+    [6, 1],
+    [15, 2.5],
+    [30, 5],
+    [60, 10],
+  ],
+  imperial: [
+    [10, 2],
+    [20, 5],
+    [50, 10],
+    [100, 20],
+    [200, 50],
+  ],
+} as const;
 
 /** The step of the width axis beyond the last of `WIDTH_STEPS`. */
-const WIDTH_STEP_BEYOND = 20;
+const WIDTH_STEP_BEYOND = { metric: 20, imperial: 100 } as const;
 
-/** The least depth the graph of width against depth reaches, in metres, and its two steps. */
-const DEPTH_AXIS = { least: 30, step: 5, stepBeyond: 10 } as const;
+/** The least depth the graph of width against depth reaches, and its two steps, in the unit of the page. */
+const DEPTH_AXIS = {
+  metric: { least: 30, step: 5, stepBeyond: 10 },
+  imperial: { least: 100, step: 20, stepBeyond: 50 },
+} as const;
 
 /**
  * The graph of a target off to the side: it reaches `angle` degrees from
@@ -115,14 +129,24 @@ const OFFSET_GRAPH = { angle: 40, angleStep: 5, error: 30, errorStep: 5 } as con
  * The marks of a screen's depth scale: a screen that reaches up to the first
  * number of a pair has a mark every second number, in metres.
  */
-const MARK_STEPS: readonly (readonly [number, number])[] = [
-  [10, 2],
-  [25, 5],
-  [60, 10],
-];
-
-/** The distance between the marks of a screen that reaches further. */
-const MARK_STEP_BEYOND = 25;
+const MARK_SCALES = {
+  metric: {
+    steps: [
+      [10, 2],
+      [25, 5],
+      [60, 10],
+    ],
+    beyond: 25,
+  },
+  imperial: {
+    steps: [
+      [30, 10],
+      [80, 20],
+      [200, 50],
+    ],
+    beyond: 100,
+  },
+} as const;
 
 /** The colours of the two screens' lines and labels, which are the same in light and dark. */
 const SCREEN = {
@@ -213,9 +237,9 @@ export function axes(
  * The step of the width axis for a greatest width of `max` metres (`stepOf`,
  * line 598). A width that is no number has the step beyond the last.
  */
-export function stepOf(max: number): number {
-  for (const [limit, step] of WIDTH_STEPS) if (max <= limit) return step;
-  return WIDTH_STEP_BEYOND;
+export function stepOf(max: number, system: UnitSystem = "metric"): number {
+  for (const [limit, step] of WIDTH_STEPS[system]) if (max <= limit) return step;
+  return WIDTH_STEP_BEYOND[system];
 }
 
 /** Which check of Settings stops the section: the depth, the 2D angles, the down imaging angles, or none. */
@@ -291,9 +315,9 @@ function behindPicture(
     g += `<text x="${cx}" y="${yy + 16}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--fg)">${text}</text>`;
     yy += 28;
   };
-  if (on2) dim(hw2, "var(--c2d)", `2D ${f.fmt(2 * hw2)} m`);
-  if (onS) dim(hws, "var(--cds)", `${down} ${f.fmt(2 * hws)} m`);
-  g += `<text x="${cx + 8}" y="${(ty + yb) / 2}" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${f.fmt(d)} m</text>`;
+  if (on2) dim(hw2, "var(--c2d)", `2D ${f.m(2 * hw2)}`);
+  if (onS) dim(hws, "var(--cds)", `${down} ${f.m(2 * hws)}`);
+  g += `<text x="${cx + 8}" y="${(ty + yb) / 2}" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${f.m(d)}</text>`;
   return { attrs: { viewBox: `0 0 320 ${Math.ceil(yy - 4)}` }, html: g };
 }
 
@@ -302,22 +326,24 @@ function behindPicture(
  * lines 624 to 632): a line for each sonar that is ticked, out to a depth that
  * holds one and a half times the depth `d`, and a mark on each at the depth.
  */
-function widthGraph(d: number, t2: number, ts: number, eq: Equipment): string {
+function widthGraph(f: Formatter, depth: number, t2: number, ts: number, eq: Equipment): string {
   const on2 = eq["2d"];
   const onS = eq.ds;
+  const axis = DEPTH_AXIS[f.system];
+  const d = f.shown(depth);
   const hw2 = d * Math.tan(rad(t2 / 2));
   const hws = d * Math.tan(rad(ts / 2));
-  const xmax = Math.max(DEPTH_AXIS.least, niceRange(d * 1.5));
+  const xmax = Math.max(axis.least, niceRange(d * 1.5));
   const ymax0 = 2 * xmax * Math.tan(rad(Math.max(on2 ? t2 : 0, onS ? ts : 0) / 2));
-  const ys = stepOf(ymax0);
+  const ys = stepOf(ymax0, f.system);
   const ymax = Math.ceil(ymax0 / ys) * ys;
   const ax = axes(
     xmax,
-    xmax <= DEPTH_AXIS.least ? DEPTH_AXIS.step : DEPTH_AXIS.stepBeyond,
-    "Depth (m)",
+    xmax <= axis.least ? axis.step : axis.stepBeyond,
+    `Depth (${f.unit})`,
     ymax,
     ys,
-    "m",
+    f.unit,
   );
   let g = ax.g;
   if (on2) {
@@ -366,10 +392,10 @@ function frequencyView(
   for (const q of rows) {
     const an = q.c.a;
     const mod = an !== q.c.def;
-    let w = `${f.fmt(2 * d * Math.tan(rad(an / 2)))} m`;
+    let w = `${f.m(2 * d * Math.tan(rad(an / 2)))}`;
     let e = `${f.num((1 / Math.cos(rad(an / 2)) - 1) * 100, 1)}%`;
     if (q.side) {
-      w = q.c.r ? `max ${f.num(q.c.r, 0)} m out` : NO_VALUE;
+      w = q.c.r ? `max ${f.mNum(q.c.r, 0)} out` : NO_VALUE;
       e = NO_VALUE;
     }
     h += `<tr><td class="n">${q.c.f}</td><td>${q.mode}</td><td class="n"${mod ? ' style="color:var(--accent)"' : ""}>${f.num(an, 0)}°${mod ? "*" : ""}</td><td class="n">${w}</td><td class="n">${e}</td></tr>`;
@@ -448,15 +474,15 @@ function offsetView(
   const z = localNumber(local, FIELD_TARGET_DEPTH);
   const x = localNumber(local, FIELD_TARGET_SIDE);
   let offErr = "";
-  if (!(z > 0)) offErr = MESSAGES.targetDepth;
-  else if (!(x >= 0)) offErr = MESSAGES.side;
+  if (!(z > 0)) offErr = textsOf(f.unit).targetDepth;
+  else if (!(x >= 0)) offErr = textsOf(f.unit).side;
   view["off-err"] = shownIn(offErr);
   let alpha: number | null = null;
   if (offErr === "") {
     const shown = Math.sqrt(z * z + x * x);
     alpha = deg(Math.atan(x / z));
-    view["o-shown"] = { text: `${f.fmt(shown)} m` };
-    view["o-err"] = { text: `${f.fmt(shown - z)} m (${f.num((shown / z - 1) * 100, 1)}%)` };
+    view["o-shown"] = { text: `${f.m(shown)}` };
+    view["o-err"] = { text: `${f.m(shown - z)} (${f.num((shown / z - 1) * 100, 1)}%)` };
     view["o-ang"] = { text: `${f.num(alpha, 0)}°` };
     view["o-in2d"] = {
       text: alpha <= t2 / 2 ? "yes" : `no, outside (edge at ${f.num(t2 / 2, 0)}°)`,
@@ -465,10 +491,10 @@ function offsetView(
       text: alpha <= ts / 2 ? "yes" : `no, outside (edge at ${f.num(ts / 2, 0)}°)`,
     };
     view["o-max2d"] = {
-      text: `${f.fmt(z / Math.cos(rad(t2 / 2)) - z)} m (${f.num((1 / Math.cos(rad(t2 / 2)) - 1) * 100, 1)}%)`,
+      text: `${f.m(z / Math.cos(rad(t2 / 2)) - z)} (${f.num((1 / Math.cos(rad(t2 / 2)) - 1) * 100, 1)}%)`,
     };
     view["o-maxds"] = {
-      text: `${f.fmt(z / Math.cos(rad(ts / 2)) - z)} m (${f.num((1 / Math.cos(rad(ts / 2)) - 1) * 100, 1)}%)`,
+      text: `${f.m(z / Math.cos(rad(ts / 2)) - z)} (${f.num((1 / Math.cos(rad(ts / 2)) - 1) * 100, 1)}%)`,
     };
   } else view["o-shown"] = { text: NO_VALUE };
   view["off-graph"] = { html: offsetGraph(t2, ts, alpha, eq, down) };
@@ -516,10 +542,10 @@ function archView(f: Formatter, a: Settings, t2: number, ts: number, fish: Fish)
   const { zf, y, v, fault } = fish;
   const messages: Readonly<Record<FishFault, string>> = {
     "": "",
-    depth: MESSAGES.fishDepth,
-    bottom: `The fish has to be above the bottom (${f.fmt(a.dep)} m).`,
-    side: MESSAGES.side,
-    speed: MESSAGES.speed,
+    depth: textsOf(f.unit).fishDepth,
+    bottom: `The fish has to be above the bottom (${f.m(a.dep)}).`,
+    side: textsOf(f.unit).side,
+    speed: textsOf(f.unit).speed,
   };
   const view: Record<string, ElementPatch> = {
     "arch-err": shownIn(messages[fault]),
@@ -531,21 +557,21 @@ function archView(f: Formatter, a: Settings, t2: number, ts: number, fish: Fish)
     view["a-top"] = { text: "no arch, fish outside the cone" };
     view["a-end"] = { text: NO_VALUE };
     view["a-h"] = { text: NO_VALUE };
-    view["a-len"] = { text: `cone reaches ${f.fmt(lim)} m to the side at ${f.fmt(zf)} m` };
+    view["a-len"] = { text: `cone reaches ${f.m(lim)} to the side at ${f.m(zf)}` };
   } else {
     const topD = Math.sqrt(zf * zf + y * y);
     const endD = zf / Math.cos(rad(t2 / 2));
     const Lc = 2 * Math.sqrt(lim * lim - y * y);
-    view["a-top"] = { text: `${f.fmt(topD)} m` };
-    view["a-end"] = { text: `${f.fmt(endD)} m` };
-    view["a-h"] = { text: `${f.fmt(endD - topD)} m` };
-    view["a-len"] = { text: `${f.fmt(Lc / v)} s (${f.fmt(Lc)} m of travel)` };
+    view["a-top"] = { text: `${f.m(topD)}` };
+    view["a-end"] = { text: `${f.m(endD)}` };
+    view["a-h"] = { text: `${f.m(endD - topD)}` };
+    view["a-len"] = { text: `${f.fmt(Lc / v)} s (${f.m(Lc)} of travel)` };
   }
   if (y > zf * Math.tan(rad(ts / 2))) {
     view["ds-len"] = { text: `never, outside the ${f.num(ts, 0)}° fan` };
   } else {
     const Ld = 2 * Math.hypot(zf, y) * Math.tan(rad(a.dst / 2));
-    view["ds-len"] = { text: `${f.fmt(Ld / v)} s (${f.fmt(Ld)} m of travel)` };
+    view["ds-len"] = { text: `${f.fmt(Ld / v)} s (${f.m(Ld)} of travel)` };
   }
   return view;
 }
@@ -577,10 +603,10 @@ export function coverageView(input: CoverageInput): SectionView {
   const ts = cd.a;
   return {
     "vs-serr": shownIn(""),
-    "o-cone": { text: `${f.fmt(2 * d * Math.tan(rad(t2 / 2)))} m across` },
-    "o-fan": { text: `${f.fmt(2 * d * Math.tan(rad(ts / 2)))} m wide` },
+    "o-cone": { text: `${f.m(2 * d * Math.tan(rad(t2 / 2)))} across` },
+    "o-fan": { text: `${f.m(2 * d * Math.tan(rad(ts / 2)))} wide` },
     "cov-svg": behindPicture(f, d, t2, ts, eq, names.down),
-    "cov-graph": { html: widthGraph(d, t2, ts, eq) },
+    "cov-graph": { html: widthGraph(f, d, t2, ts, eq) },
     ...frequencyView(f, a, d, eq, names, local),
     ...offsetView(f, t2, ts, eq, names.down, local),
     ...archView(f, a, t2, ts, fishOf(a, local)),
@@ -595,9 +621,10 @@ export function coverageView(input: CoverageInput): SectionView {
 type Kind = "2d" | "ds";
 
 /** The distance between the depth marks of a screen that reaches `range` metres. */
-function markStep(range: number): number {
-  for (const [limit, step] of MARK_STEPS) if (range <= limit) return step;
-  return MARK_STEP_BEYOND;
+function markStep(f: Formatter, range: number): number {
+  const { steps, beyond } = MARK_SCALES[f.system];
+  for (const [limit, step] of steps) if (range <= limit) return step;
+  return beyond;
 }
 
 /**
@@ -621,7 +648,7 @@ function paintScreen(kind: Kind, surface: Surface, input: ScreenInput): void {
   const fishOk = fault === "";
   let T = localNumber(local, FIELD_SCREEN_TIME);
   if (!(T > 0)) T = SCREEN_SECONDS;
-  const R = niceRange(Math.max(d * 1.25, d + 2));
+  const R = f.metres(niceRange(f.shown(Math.max(d * 1.25, d + 2))));
   const ctx = surface.ctx;
   const W = surface.width;
   const Hc = surface.height;
@@ -680,20 +707,21 @@ function paintScreen(kind: Kind, surface: Surface, input: ScreenInput): void {
   }
   ctx.putImageData(img, 0, 0);
   ctx.font = `11px ${input.theme.colours[FONT_DATA] ?? ""}`;
-  const stp = markStep(R);
+  const shownR = scaleEnd(f, R);
+  const stp = markStep(f, shownR);
   ctx.textAlign = "right";
-  for (let m = stp; m < R; m += stp) {
+  for (const { value, at } of marks(f, stp, shownR, stp, false)) {
     ctx.strokeStyle = SCREEN.rangeLine;
     ctx.setLineDash([2, 6]);
     ctx.beginPath();
-    ctx.moveTo(0, py(m));
-    ctx.lineTo(W - 26, py(m));
+    ctx.moveTo(0, py(at));
+    ctx.lineTo(W - 26, py(at));
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = SCREEN.markUnder;
-    ctx.fillRect(W - 25, py(m) - 8, 24, 14);
+    ctx.fillRect(W - 25, py(at) - 8, 24, 14);
     ctx.fillStyle = SCREEN.text;
-    ctx.fillText(String(m), W - 3, py(m) + 4);
+    ctx.fillText(String(value), W - 3, py(at) + 4);
   }
   ctx.fillStyle = SCREEN.markUnder;
   ctx.fillRect(W - 36, 0, 36, 14);
@@ -709,7 +737,7 @@ function paintScreen(kind: Kind, surface: Surface, input: ScreenInput): void {
   if (fishOk) {
     const shown = Math.sqrt(zf * zf + y * y);
     const visible = y <= zf * Math.tan(half);
-    const lab = visible ? `fish ${f.fmt(shown)} m` : "fish outside the beam";
+    const lab = visible ? `fish ${f.m(shown)}` : "fish outside the beam";
     const ly = visible ? py(shown) - 12 : py(zf);
     ctx.textAlign = "left";
     const tw = ctx.measureText(lab).width;
@@ -719,7 +747,7 @@ function paintScreen(kind: Kind, surface: Surface, input: ScreenInput): void {
     ctx.fillText(lab, W / 2 + 10, ly);
   }
   ctx.textAlign = "left";
-  const bl = `bottom ${f.fmt(d)} m`;
+  const bl = `bottom ${f.m(d)}`;
   const bw = ctx.measureText(bl).width;
   ctx.fillStyle = SCREEN.labelUnder;
   ctx.fillRect(4, py(d) - 18, bw + 8, 15);

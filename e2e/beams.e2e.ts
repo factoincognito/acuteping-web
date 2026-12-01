@@ -477,8 +477,8 @@ test.describe("the 3D view", () => {
     const keeps = await keepsView(page);
     await page.locator("#sog").fill("3");
     await keeps("a field is changed");
-    await page.locator('.stepper button[data-for="dep"]:last-child').click();
-    await page.locator('.stepper button[data-for="dep"]:first-child').click();
+    await page.locator('#sec-set .stepper button[data-for="dep"]:last-child').click();
+    await page.locator('#sec-set .stepper button[data-for="dep"]:first-child').click();
     await keeps("a stepper goes up and down");
     await page.locator("#eq-ss").click();
     await page.locator("#eq-ss").click();

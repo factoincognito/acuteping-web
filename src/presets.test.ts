@@ -52,7 +52,8 @@ const IMAGING: Record<string, ExpectedImaging> = {
     names: LOWRANCE_NAMES,
     edge: 5,
     edgeSrc: "An example",
-    note: ["f54cdc0f", 497],
+    // The earlier page's was ["f54cdc0f", 497]: the note now says "as far as could be found" before "Lowrance publishes no beam angles".
+    note: ["a64a8ae0", 523],
     cone: ["Medium CHIRP|83 kHz|50|305", "High CHIRP|200 kHz|20|305"],
     down: ["-|700 kHz CHIRP|51|46", "-|1200 kHz CHIRP|30|27"],
     side: ["-|455 kHz CHIRP|85|91", "-|1075 kHz CHIRP|36|46"],
@@ -63,7 +64,8 @@ const IMAGING: Record<string, ExpectedImaging> = {
     names: LOWRANCE_NAMES,
     edge: 5,
     edgeSrc: "An example",
-    note: ["9b7ea9a4", 445],
+    // The earlier page's was ["9b7ea9a4", 445]: the same qualifier as above.
+    note: ["d385c64b", 471],
     cone: ["Medium CHIRP|83 kHz|50|305", "High CHIRP|200 kHz|20|305"],
     down: ["-|455 kHz|75|91", "-|800 kHz|45|91"],
     side: ["-|455 kHz|85|91", "-|800 kHz|48|46"],
@@ -125,11 +127,12 @@ const IMAGING: Record<string, ExpectedImaging> = {
     src: ["b90cb14d", 575],
   },
   other: {
-    label: "Other (Garmin or anything else: enter your own)",
+    label: "Other imaging transducer (Garmin or anything else: enter your own)",
     names: { side: "Side imaging", down: "Down imaging" },
     edge: 5,
     edgeSrc: "Example",
-    note: ["e0a5bc98", 148],
+    // The earlier page's was ["e0a5bc98", 148]: the note said that Garmin does not list ClearVü or SideVü beam angles; it now says what Garmin publishes and that there is no preset.
+    note: ["155fbf28", 225],
     cone: ["|Low|50|", "|High|20|"],
     down: ["-|Low|75|", "-|High|45|"],
     side: ["-|Low|85|", "-|High|55|"],
@@ -147,6 +150,20 @@ interface ExpectedLive {
   srcT: [string, number];
 }
 
+/** What the page says of where each LiveScope 2 figure comes from (Garmin's installation instructions). */
+const LS2_MANUAL = "Garmin LiveScope 2 installation instructions (LVS42, LVS44)";
+const LS2_NOTE =
+  "the manual does not say which number is the thickness, so the 20° is taken as it, as for the LVS34";
+const LS2_W_LVS2_FORWARD = `${LS2_MANUAL}: 20 x 165 degrees in Forward mode`;
+const LS2_W_LVS2_DOWN = `${LS2_MANUAL}: 20 x 180 degrees in Down and Perspective mode`;
+const LS2_W_LVS2_PERSPECTIVE = LS2_W_LVS2_DOWN;
+const LS2_T_LVS2_FORWARD = `${LS2_W_LVS2_FORWARD}; ${LS2_NOTE}`;
+const LS2_T_LVS2_DOWN = `${LS2_W_LVS2_DOWN}; ${LS2_NOTE}`;
+const LS2_T_LVS2_PERSPECTIVE = LS2_T_LVS2_DOWN;
+
+const PINGLIVE_SRC = "Accuphy support, email, October 2026";
+const PINGLIVE_MINI_SRC = "Accuphy support, email 2026-10-27, citing its product specifications";
+
 const LIVE_SONARS: Record<string, ExpectedLive> = {
   at2: {
     label: "Lowrance ActiveTarget 2",
@@ -154,7 +171,8 @@ const LIVE_SONARS: Record<string, ExpectedLive> = {
     dual: true,
     w: 135,
     t: 18,
-    srcW: ["48d26de8", 73],
+    // The earlier page's was ["48d26de8", 73]: the same qualifier as above.
+    srcW: ["7979bcc1", 99],
     srcT: ["df71cf90", 138],
   },
   at2xl: {
@@ -175,6 +193,33 @@ const LIVE_SONARS: Record<string, ExpectedLive> = {
     srcW: ["2eb31ee6", 58],
     srcT: ["f6a0bd17", 56],
   },
+  lvs2_forward: {
+    label: "Garmin LiveScope 2 (LVS42, LVS44), Forward mode",
+    names: { live: "LiveScope 2", flat: "Perspective", wide: "" },
+    dual: false,
+    w: 165,
+    t: 20,
+    srcW: digest(LS2_W_LVS2_FORWARD),
+    srcT: digest(LS2_T_LVS2_FORWARD),
+  },
+  lvs2_down: {
+    label: "Garmin LiveScope 2 (LVS42, LVS44), Down mode",
+    names: { live: "LiveScope 2", flat: "Perspective", wide: "" },
+    dual: false,
+    w: 180,
+    t: 20,
+    srcW: digest(LS2_W_LVS2_DOWN),
+    srcT: digest(LS2_T_LVS2_DOWN),
+  },
+  lvs2_perspective: {
+    label: "Garmin LiveScope 2 (LVS42, LVS44), Perspective mode",
+    names: { live: "LiveScope 2", flat: "Perspective", wide: "" },
+    dual: false,
+    w: 180,
+    t: 20,
+    srcW: digest(LS2_W_LVS2_PERSPECTIVE),
+    srcT: digest(LS2_T_LVS2_PERSPECTIVE),
+  },
   ml2: {
     label: "Humminbird MEGA Live 2",
     names: { live: "MEGA Live 2", flat: "Landscape", wide: "" },
@@ -184,8 +229,26 @@ const LIVE_SONARS: Record<string, ExpectedLive> = {
     srcW: ["14db907b", 47],
     srcT: ["e4d4de18", 35],
   },
+  pinglive: {
+    label: "Accuphy PingLive",
+    names: { live: "PingLive", flat: "Flat mode", wide: "" },
+    dual: false,
+    w: 135,
+    t: 20,
+    srcW: digest(PINGLIVE_SRC),
+    srcT: digest(PINGLIVE_SRC),
+  },
+  pinglive_mini: {
+    label: "Accuphy PingLive Mini",
+    names: { live: "PingLive Mini", flat: "Flat mode", wide: "" },
+    dual: false,
+    w: 39,
+    t: 20,
+    srcW: digest(PINGLIVE_MINI_SRC),
+    srcT: digest(PINGLIVE_MINI_SRC),
+  },
   other: {
-    label: "Other (enter your own)",
+    label: "Other live sonar (enter your own)",
     names: { live: "Live sonar", flat: "Flat mode", wide: "" },
     dual: false,
     w: 135,
@@ -270,7 +333,18 @@ describe("LIVE: the live sonars", () => {
   const presets: Readonly<Record<string, LiveData>> = LIVE;
 
   it("lists them in the order the page offers them", () => {
-    expect(Object.keys(LIVE)).toEqual(["at2", "at2xl", "lvs34", "ml2", "other"]);
+    expect(Object.keys(LIVE)).toEqual([
+      "at2",
+      "at2xl",
+      "lvs34",
+      "lvs2_forward",
+      "lvs2_down",
+      "lvs2_perspective",
+      "ml2",
+      "pinglive",
+      "pinglive_mini",
+      "other",
+    ]);
     expect(Object.keys(LIVE_SONARS)).toEqual(Object.keys(LIVE));
   });
 
@@ -302,6 +376,77 @@ describe("LIVE: the live sonars", () => {
   );
 });
 
+describe("LIVE: Garmin LiveScope 2, one preset for each mode", () => {
+  const presets: Readonly<Record<string, LiveData>> = LIVE;
+
+  it("gives the Forward mode 165° wide and the Down and Perspective modes 180° wide, each 20° thick", () => {
+    expect(
+      ["lvs2_forward", "lvs2_down", "lvs2_perspective"].map((k) => [presets[k]?.w, presets[k]?.t]),
+    ).toEqual([
+      [165, 20],
+      [180, 20],
+      [180, 20],
+    ]);
+  });
+
+  it("names the mode in the label and the manual in each source text, in full", () => {
+    expect(presets.lvs2_forward?.label).toBe("Garmin LiveScope 2 (LVS42, LVS44), Forward mode");
+    expect(presets.lvs2_down?.label).toBe("Garmin LiveScope 2 (LVS42, LVS44), Down mode");
+    expect(presets.lvs2_perspective?.label).toBe(
+      "Garmin LiveScope 2 (LVS42, LVS44), Perspective mode",
+    );
+    expect(presets.lvs2_forward?.srcW).toBe(
+      "Garmin LiveScope 2 installation instructions (LVS42, LVS44): 20 x 165 degrees in Forward mode",
+    );
+    expect(presets.lvs2_down?.srcT).toBe(
+      "Garmin LiveScope 2 installation instructions (LVS42, LVS44): 20 x 180 degrees in Down and Perspective mode; the manual does not say which number is the thickness, so the 20° is taken as it, as for the LVS34",
+    );
+  });
+
+  it("is not a preset for two transducers and names its modes as the LiveScope Plus does", () => {
+    for (const key of ["lvs2_forward", "lvs2_down", "lvs2_perspective"]) {
+      expect(presets[key]?.dual).toBe(false);
+      expect(presets[key]?.names).toEqual({ live: "LiveScope 2", flat: "Perspective", wide: "" });
+    }
+  });
+});
+
+describe("LIVE: Accuphy PingLive and PingLive Mini", () => {
+  const presets: Readonly<Record<string, LiveData>> = LIVE;
+
+  it("gives the PingLive a fan 135° wide and 20° thick, from Accuphy's support mail of October 2026", () => {
+    expect(presets.pinglive).toEqual({
+      label: "Accuphy PingLive",
+      names: { live: "PingLive", flat: "Flat mode", wide: "" },
+      dual: false,
+      w: 135,
+      t: 20,
+      srcW: "Accuphy support, email, October 2026",
+      srcT: "Accuphy support, email, October 2026",
+    });
+  });
+
+  it("gives the Mini a fan 39° wide and 20° thick, from the support mail of 2026-10-27 citing the product specifications", () => {
+    expect(presets.pinglive_mini).toEqual({
+      label: "Accuphy PingLive Mini",
+      names: { live: "PingLive Mini", flat: "Flat mode", wide: "" },
+      dual: false,
+      w: 39,
+      t: 20,
+      srcW: "Accuphy support, email 2026-10-27, citing its product specifications",
+      srcT: "Accuphy support, email 2026-10-27, citing its product specifications",
+    });
+  });
+
+  it("names no person and no address in the sources", () => {
+    for (const key of ["pinglive", "pinglive_mini"]) {
+      for (const text of [presets[key]?.srcW, presets[key]?.srcT]) {
+        expect(text).not.toMatch(/@|https?:/);
+      }
+    }
+  });
+});
+
 describe("the brand maps", () => {
   it("IBR gives each imaging transducer its brand and its short name", () => {
     expect(IBR).toEqual({
@@ -322,7 +467,12 @@ describe("the brand maps", () => {
       at2: "lowrance",
       at2xl: "lowrance",
       lvs34: "garmin",
+      lvs2_forward: "garmin",
+      lvs2_down: "garmin",
+      lvs2_perspective: "garmin",
       ml2: "humminbird",
+      pinglive: "accuphy",
+      pinglive_mini: "accuphy",
       other: "other",
     });
     expect(Object.keys(LBR)).toEqual(Object.keys(LIVE));

@@ -61,6 +61,21 @@ test.describe("a first visitor", () => {
     await expect(page.locator("#sc-x")).toHaveText("");
   });
 
+  test("the text under the title is on screen in Quick Boat and in Full Lab and names both views", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await settled(page);
+    const intro = page.locator("header > h1 + p");
+    await expect(intro).toBeVisible();
+    await expect(intro).toContainText("Quick Boat");
+    await expect(intro).toContainText("Full Lab has all the views");
+    await page.locator('.modesw [data-mode="lab"]').click();
+    await expect(page.locator("#lab")).toBeVisible();
+    await expect(intro).toBeVisible();
+    await expect(intro).toContainText("Full Lab has all the views");
+  });
+
   test("the unit switch of the header is there in Quick Boat, and the hero card follows it", async ({
     page,
   }) => {

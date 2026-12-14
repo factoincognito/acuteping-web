@@ -1,14 +1,15 @@
 {
   "name": "acuteping",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Sheds lights on the mytsics around sonars and it's cone geometry",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:preview": "vite build --mode preview --outDir dist-preview",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "jest --coverage",
-    "test:e2e": "npm run build && playwright test",
+    "test:e2e": "npm run build && npm run build:preview && playwright test",
     "lint": "biome check .",
     "format": "biome format --write .",
     "ci": "biome ci --error-on-warnings . && npm run typecheck && jest --coverage --coverageThreshold='{\"global\":{\"lines\":80}}' && npm run test:e2e"

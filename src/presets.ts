@@ -16,7 +16,7 @@ export const IMG = {
   lowrance: {
     label: "Lowrance Active Imaging HD 3-in-1 (Medium/High)",
     names: { side: "SideScan", down: "DownScan" },
-    note: "Frequencies from Lowrance's product page for the Medium/High version: Medium and High CHIRP (83/200 kHz), DownScan 700/1200 kHz and SideScan 455/1075 kHz; the installation manual lists all four DownScan and SideScan frequencies as CHIRP. Lowrance publishes no beam angles. 2D is a forum estimate; the DownScan angles are estimates scaled by wavelength from a dealer's 45° at 800 kHz (a figure identical to Humminbird's published Down Imaging one); SideScan 1075 kHz is 455 kHz scaled the same way.",
+    note: "Frequencies from Lowrance's product page for the Medium/High version: Medium and High CHIRP (83/200 kHz), DownScan 700/1200 kHz and SideScan 455/1075 kHz; the installation manual lists all four DownScan and SideScan frequencies as CHIRP. As far as could be found, Lowrance publishes no beam angles. 2D is a forum estimate; the DownScan angles are estimates scaled by wavelength from a dealer's 45° at 800 kHz (a figure identical to Humminbird's published Down Imaging one); SideScan 1075 kHz is 455 kHz scaled the same way.",
     cone: [
       {
         f: "83 kHz",
@@ -62,7 +62,7 @@ export const IMG = {
   lowrance_nose: {
     label: "Lowrance Active Imaging 3-in-1 (Recon nosecone)",
     names: { side: "SideScan", down: "DownScan" },
-    note: "Frequencies from the Recon Active Imaging 3-in-1 Nose Cone installation guide (988-13199-001): 2D 83 kHz Medium CHIRP and 200 kHz High CHIRP, DownScan and SideScan 455/800 kHz. Lowrance publishes no beam angles. The 2D angles are a forum estimate for this non-HD Active Imaging; the DownScan angles are a dealer's general Lowrance figures (identical to Humminbird's published Down Imaging ones); SideScan 800 kHz is 455 kHz scaled by wavelength.",
+    note: "Frequencies from the Recon Active Imaging 3-in-1 Nose Cone installation guide (988-13199-001): 2D 83 kHz Medium CHIRP and 200 kHz High CHIRP, DownScan and SideScan 455/800 kHz. As far as could be found, Lowrance publishes no beam angles. The 2D angles are a forum estimate for this non-HD Active Imaging; the DownScan angles are a dealer's general Lowrance figures (identical to Humminbird's published Down Imaging ones); SideScan 800 kHz is 455 kHz scaled by wavelength.",
     cone: [
       {
         f: "83 kHz",
@@ -202,9 +202,9 @@ export const IMG = {
     edgeSrc: "Not published; set so the widest fan reaches straight down",
   },
   other: {
-    label: "Other (Garmin or anything else: enter your own)",
+    label: "Other imaging transducer (Garmin or anything else: enter your own)",
     names: { side: "Side imaging", down: "Down imaging" },
-    note: "Example figures to replace with your transducer's. Garmin doesn't list ClearVü or SideVü beam angles on its product pages, as far as could be found.",
+    note: "Example figures to replace with your transducer's. Garmin publishes LiveScope's, and ClearVü and SideVü beam widths in its transducer selection guide without saying how it measures them; the calculator has no preset for them.",
     cone: [
       { f: "Low", n: "", a: 50, src: "Example" },
       { f: "High", n: "", a: 20, src: "Example" },
@@ -230,7 +230,7 @@ export const LIVE = {
     dual: true,
     w: 135,
     t: 18,
-    srcW: "Bass Pro Shops article on ActiveTarget 2 (Scout); Lowrance publishes none",
+    srcW: "Bass Pro Shops article on ActiveTarget 2 (Scout); as far as could be found, Lowrance publishes none",
     srcT: "Third-party figure for the first ActiveTarget (The Idaho Fisherman), repeated for ActiveTarget 2 by other blogs; not published by Lowrance",
   },
   at2xl: {
@@ -251,6 +251,33 @@ export const LIVE = {
     srcW: "Garmin LVS34 installation instructions: 135° front to back",
     srcT: "Garmin LVS34 installation instructions: 20° side to side",
   },
+  lvs2_forward: {
+    label: "Garmin LiveScope 2 (LVS42, LVS44), Forward mode",
+    names: { live: "LiveScope 2", flat: "Perspective", wide: "" },
+    dual: false,
+    w: 165,
+    t: 20,
+    srcW: "Garmin LiveScope 2 installation instructions (LVS42, LVS44): 20 x 165 degrees in Forward mode",
+    srcT: "Garmin LiveScope 2 installation instructions (LVS42, LVS44): 20 x 165 degrees in Forward mode; the manual does not say which number is the thickness, so the 20° is taken as it, as for the LVS34",
+  },
+  lvs2_down: {
+    label: "Garmin LiveScope 2 (LVS42, LVS44), Down mode",
+    names: { live: "LiveScope 2", flat: "Perspective", wide: "" },
+    dual: false,
+    w: 180,
+    t: 20,
+    srcW: "Garmin LiveScope 2 installation instructions (LVS42, LVS44): 20 x 180 degrees in Down and Perspective mode",
+    srcT: "Garmin LiveScope 2 installation instructions (LVS42, LVS44): 20 x 180 degrees in Down and Perspective mode; the manual does not say which number is the thickness, so the 20° is taken as it, as for the LVS34",
+  },
+  lvs2_perspective: {
+    label: "Garmin LiveScope 2 (LVS42, LVS44), Perspective mode",
+    names: { live: "LiveScope 2", flat: "Perspective", wide: "" },
+    dual: false,
+    w: 180,
+    t: 20,
+    srcW: "Garmin LiveScope 2 installation instructions (LVS42, LVS44): 20 x 180 degrees in Down and Perspective mode",
+    srcT: "Garmin LiveScope 2 installation instructions (LVS42, LVS44): 20 x 180 degrees in Down and Perspective mode; the manual does not say which number is the thickness, so the 20° is taken as it, as for the LVS34",
+  },
   ml2: {
     label: "Humminbird MEGA Live 2",
     names: { live: "MEGA Live 2", flat: "Landscape", wide: "" },
@@ -260,8 +287,26 @@ export const LIVE = {
     srcW: "Humminbird MEGA Live 2 product page: 20° × 120°",
     srcT: "Humminbird MEGA Live 2 product page",
   },
+  pinglive: {
+    label: "Accuphy PingLive",
+    names: { live: "PingLive", flat: "Flat mode", wide: "" },
+    dual: false,
+    w: 135,
+    t: 20,
+    srcW: "Accuphy support, email, October 2026",
+    srcT: "Accuphy support, email, October 2026",
+  },
+  pinglive_mini: {
+    label: "Accuphy PingLive Mini",
+    names: { live: "PingLive Mini", flat: "Flat mode", wide: "" },
+    dual: false,
+    w: 39,
+    t: 20,
+    srcW: "Accuphy support, email 2026-10-27, citing its product specifications",
+    srcT: "Accuphy support, email 2026-10-27, citing its product specifications",
+  },
   other: {
-    label: "Other (enter your own)",
+    label: "Other live sonar (enter your own)",
     names: { live: "Live sonar", flat: "Flat mode", wide: "" },
     dual: false,
     w: 135,
@@ -288,6 +333,11 @@ export const LBR = {
   at2: "lowrance",
   at2xl: "lowrance",
   lvs34: "garmin",
+  lvs2_forward: "garmin",
+  lvs2_down: "garmin",
+  lvs2_perspective: "garmin",
   ml2: "humminbird",
+  pinglive: "accuphy",
+  pinglive_mini: "accuphy",
   other: "other",
 } as const satisfies Readonly<Record<keyof typeof LIVE, string>>;

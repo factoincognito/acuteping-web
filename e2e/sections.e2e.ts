@@ -20,7 +20,7 @@ test("Settings lists the transducers, the angles of the chosen one and a help bu
   await expect(page.locator("#live-p option")).toHaveText([
     "Lowrance ActiveTarget 2",
     "Lowrance ActiveTarget 2 XL",
-    "Other (enter your own)",
+    "Other live sonar (enter your own)",
   ]);
   await expect(page.locator("#at-n2")).toHaveText("Two, for Scout Wide");
   // The angle fields are written by the script, each with its preset's angle and its source.
@@ -223,9 +223,9 @@ test("Data and sources lists every transducer with its figures, and marks those 
   await openSection(page, "data");
   await expect(page.locator("#cf-scale > div")).toHaveCount(5);
   await expect(page.locator("#sec-data [data-ck]")).toHaveText("30 Sep 2026");
-  await expect(page.locator("#data-list details.sub")).toHaveCount(14);
+  await expect(page.locator("#data-list details.sub")).toHaveCount(19);
   await expect(page.locator("#data-list .inuse")).toHaveCount(2);
-  await expect(page.locator("#data-list [data-dispute]")).toHaveCount(120);
+  await expect(page.locator("#data-list [data-dispute]")).toHaveCount(130);
   // A card opens on a click and shows its figures.
   const first = page.locator("#data-list details.sub").first();
   await first.locator("summary").click();

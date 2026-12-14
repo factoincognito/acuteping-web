@@ -19,8 +19,16 @@ import { beamList, cmpList } from "./beams";
 import { type ChipBeam, chipDefaults, chipGroups, drawnLegend, lineSw, TICK } from "./chips";
 import { equipment, parseSettings } from "./settings";
 import { loadState } from "./state";
-import { combined, livePreset, namesOf } from "./transducers";
-import type { BeamLegend, ChipGroup, Equipment, RawFields, SavedValue } from "./types";
+import { combined, livePreset, namesOf, primary, secondary } from "./transducers";
+import type {
+  BeamLegend,
+  ChipGroup,
+  Cone,
+  Equipment,
+  Preset,
+  RawFields,
+  SavedValue,
+} from "./types";
 
 /** FNV-1a, 32 bit, over bytes, as eight hex digits (fixtures/README.md). */
 function fnv1aOf(bytes: Uint8Array): string {
@@ -73,6 +81,31 @@ function fieldsOf(
   for (const [i, c] of p.down.entries()) fields[`down${i}`] = String(c.a);
   for (const [i, c] of p.side.entries()) fields[`side${i}`] = String(c.a);
   return { ...fields, ...over };
+}
+
+/**
+ * The combination of two transducers as the earlier page made it, taken from
+ * the combination the page makes now (the one difference of the decision of
+ * 2026-12-02): a frequency both have is listed once, with the first one's
+ * figures and no mark, and the second one's row for it (one of the last rows of the list) is left out. The
+ * recording holds the earlier lists, and so the earlier beams.
+ */
+function earlierCombination(first: string, second: string): Preset {
+  const p = combined(first, second);
+  const [a, b] = [primary(first), secondary(first, second)];
+  if (b === null) return p;
+  const unmarked = (c: Cone, short: string): string => c.f.replace(` (${short})`, "");
+  const key = (c: Cone, short: string): string =>
+    `${c.n || ""}|${unmarked(c, short).replace(/ CHIRP$/, "")}`;
+  const list = (rows: readonly Cone[]): Cone[] => {
+    const shared = new Set(
+      rows.filter((c) => !c.sec && c.f.endsWith(` (${a.short})`)).map((c) => key(c, a.short)),
+    );
+    return rows
+      .filter((c) => !(c.sec && shared.has(key(c, b.short))))
+      .map((c) => (c.sec || !shared.has(key(c, a.short)) ? c : { ...c, f: unmarked(c, a.short) }));
+  };
+  return { ...p, cone: list(p.cone), down: list(p.down), side: list(p.side) };
 }
 
 /**
@@ -261,10 +294,10 @@ function runCase([, img, sec, live, over, seed]: Case) {
   const eq = equipment(fields, livePreset(live));
   const state = loadState(storageOf(seed));
   const beams = beamList(settings, names);
-  const before = JSON.stringify({ behind: state.ui.behind, fp: state.ui.fp });
-  const defaults = chipDefaults(beams, state.ui.behind, state.ui.fp);
-  const groups = chipGroups(names, beams, defaults.behind);
-  const legend = drawnLegend(cmpList(settings, names, eq, defaults.behind), beams, eq);
+  const before = JSON.stringify({ behind: state.ui.behind });
+  const defaults = chipDefaults(beams, state.ui.behind);
+  const groups = chipGroups(names, beams, defaults);
+  const legend = drawnLegend(cmpList(settings, names, eq, defaults), beams, eq);
   return { beams, before, defaults, groups, legend };
 }
 
@@ -274,8 +307,11 @@ function runCase([, img, sec, live, over, seed]: Case) {
 
 /**
  * By case: the digest of the list of beams, of the view state before and after
- * the defaults, of the chips' html, the count the legend says and the digest of
- * its html.
+ * the defaults (the beams' `behind` only; the earlier page's `fp` state is gone),
+ * of the chips' html, the count the legend says and the digest of its html.
+ *
+ * The digests of the view state are those of the `behind` object alone, printed
+ * by the earlier page's code with its `fp` part left out.
  */
 const EXPECTED: Readonly<
   Record<
@@ -292,160 +328,160 @@ const EXPECTED: Readonly<
 > = {
   default: [
     "43a701d8:1397",
-    "60075746:243",
-    "ff225728:352",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "5f0f537b:4832",
     "10 of 11 shown",
     "bfb2c4ea:1013",
   ],
   other: [
     "5aade6d1:1277",
-    "60075746:243",
-    "ff225728:352",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "8d663c6c:4762",
     "9 of 10 shown",
     "7f37d31b:856",
   ],
   hb3: [
     "67de1dee:1614",
-    "60075746:243",
-    "ce32d858:366",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "d61986ee:5639",
     "11 of 13 shown",
     "03c448ed:1134",
   ],
   second: [
-    "faa107c5:1599",
-    "60075746:243",
-    "ce32d858:366",
-    "a3ea982a:5618",
-    "10 of 12 shown",
-    "cc7b1220:1014",
+    "62c6684a:2707",
+    "9cfbb725:143",
+    "0331d8a9:286",
+    "08747e29:8972",
+    "18 of 20 shown",
+    "f0573356:1976",
   ],
   lvs34: [
     "814483c2:1383",
-    "60075746:243",
-    "ff225728:352",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "3febdc84:4818",
     "9 of 10 shown",
     "6ac81a56:899",
   ],
   "zero-angles": [
     "a8fcd762:1386",
-    "60075746:243",
-    "f1fb4b50:350",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "5f0f537b:4832",
     "10 of 11 shown",
     "bfb2c4ea:1013",
   ],
   "zero-first": [
     "86dd074d:1380",
-    "60075746:243",
-    "64c8e679:351",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "5f0f537b:4832",
     "10 of 11 shown",
     "bfb2c4ea:1013",
   ],
   "blank-angles": [
     "9b159e16:1388",
-    "60075746:243",
-    "f1fb4b50:350",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "5f0f537b:4832",
     "10 of 11 shown",
     "bfb2c4ea:1013",
   ],
   "saved-partial": [
     "43a701d8:1397",
-    "abf3730b:271",
-    "732392af:353",
+    "5692e66a:159",
+    "0602e760:185",
     "b0a728ac:4835",
     "7 of 11 shown",
     "11bf27cd:711",
   ],
   "saved-all-false": [
     "43a701d8:1397",
-    "8c578069:367",
-    "8c578069:367",
+    "6edbc66c:193",
+    "6edbc66c:193",
     "b607d647:4842",
     "0 of 11 shown",
     "f723728f:43",
   ],
   "saved-odd": [
     "43a701d8:1397",
-    "dfdd5bb5:232",
-    "e0e04b39:341",
+    "51c0a57a:136",
+    "38288e0a:175",
     "8d5e5116:4835",
     "7 of 11 shown",
     "cd3f0c13:700",
   ],
   "saved-empty": [
     "43a701d8:1397",
-    "60075746:243",
-    "ff225728:352",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "5f0f537b:4832",
     "10 of 11 shown",
     "bfb2c4ea:1013",
   ],
   "saved-hb3": [
     "67de1dee:1614",
-    "4cd369c3:256",
-    "83fd31ef:365",
+    "d2ad208b:143",
+    "c3163fed:182",
     "5e020cfa:5639",
     "11 of 13 shown",
     "202aff59:1136",
   ],
   "eq-ss-only": [
     "43a701d8:1397",
-    "60075746:243",
-    "ff225728:352",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "5f0f537b:4832",
     "1 of 2 shown",
     "83dcfa84:101",
   ],
   "eq-none": [
     "43a701d8:1397",
-    "60075746:243",
-    "ff225728:352",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "5f0f537b:4832",
     "0 of 0 shown",
     "f723728f:43",
   ],
   "eq-at-single": [
     "43a701d8:1397",
-    "60075746:243",
-    "ff225728:352",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "5f0f537b:4832",
     "4 of 4 shown",
     "86999b22:409",
   ],
   "eq-at-not-dual": [
     "6d2c22b6:1396",
-    "60075746:243",
-    "ff225728:352",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "6c1c80fd:4828",
     "4 of 4 shown",
     "7f459206:404",
   ],
   "eq-2d-ds": [
     "79773ebe:1595",
-    "60075746:243",
-    "ce32d858:366",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "97a2689b:5604",
     "5 of 5 shown",
     "33d22dfd:477",
   ],
   sv: [
     "76d3c85b:1642",
-    "60075746:243",
-    "ce32d858:366",
+    "9cfbb725:143",
+    "96bab6d3:182",
     "5facc43c:5622",
     "11 of 13 shown",
     "bfb0675b:1120",
   ],
   "all-hidden-beams": [
     "43a701d8:1397",
-    "86bbdb87:293",
-    "a569efbf:363",
+    "6edbc66c:193",
+    "6edbc66c:193",
     "b607d647:4842",
     "0 of 11 shown",
     "f723728f:43",
@@ -496,7 +532,7 @@ describe("the defaults of the chips' view state (the forEach of buildChips, line
     const exp = EXPECTED[c[0]];
     const r = runCase(c);
     expect(dig(r.before)).toBe(exp?.[1]);
-    expect(dig(JSON.stringify({ behind: r.defaults.behind, fp: r.defaults.fp }))).toBe(exp?.[2]);
+    expect(dig(JSON.stringify({ behind: r.defaults }))).toBe(exp?.[2]);
   });
 
   // Added after the module was written (review round 2, finding 3). The saved state of the page
@@ -504,7 +540,7 @@ describe("the defaults of the chips' view state (the forEach of buildChips, line
   // the rows above give each beam its id as its name. Here no state is stored (`{}` and `{}`) and
   // the beams are the real ones of the page, whose names differ from their ids: a test of the
   // name for the id (`side1` ticked on first load) shows. The expected objects were printed by the
-  // earlier lines (line 1841) run unchanged in Node, with `ui.behind` and `ui.fp` emptied first.
+  // earlier lines (line 1841) run unchanged in Node, with `ui.behind` emptied first.
   it.each([
     [
       "default",
@@ -512,7 +548,7 @@ describe("the defaults of the chips' view state (the forEach of buildChips, line
       "",
       "at2",
       {},
-      '{"behind":{"side0":true,"side1":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"live":true,"livel":true,"livef":true,"lives":true,"livew":true},"fp":{"side0":false,"side1":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"live":false,"livel":false,"livef":false,"lives":false,"livew":false}}',
+      '{"behind":{"side0":true,"side1":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"live":true,"livel":true,"livef":true,"lives":true,"livew":true}}',
     ],
     [
       "hb3",
@@ -520,7 +556,7 @@ describe("the defaults of the chips' view state (the forEach of buildChips, line
       "",
       "at2xl",
       {},
-      '{"behind":{"side0":true,"side1":false,"side2":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"down2":true,"live":true,"livel":true,"livef":true,"lives":true,"livew":true},"fp":{"side0":false,"side1":false,"side2":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"down2":false,"live":false,"livel":false,"livef":false,"lives":false,"livew":false}}',
+      '{"behind":{"side0":true,"side1":false,"side2":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"down2":true,"live":true,"livel":true,"livef":true,"lives":true,"livew":true}}',
     ],
     [
       "second",
@@ -528,7 +564,7 @@ describe("the defaults of the chips' view state (the forEach of buildChips, line
       "hb_xm14hw",
       "ml2",
       {},
-      '{"behind":{"side0":true,"side1":false,"side2":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"down2":true,"live":true,"livel":true,"livef":true,"lives":true,"livew":true},"fp":{"side0":false,"side1":false,"side2":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"down2":false,"live":false,"livel":false,"livef":false,"lives":false,"livew":false}}',
+      '{"behind":{"side0":true,"side1":false,"side2":false,"side3":true,"side4":true,"side5":true,"cone0":true,"cone1":true,"cone2":true,"cone3":true,"down0":true,"down1":true,"down2":true,"down3":true,"down4":true,"down5":true,"live":true,"livel":true,"livef":true,"lives":true,"livew":true}}',
     ],
     [
       "lvs34",
@@ -536,7 +572,7 @@ describe("the defaults of the chips' view state (the forEach of buildChips, line
       "",
       "lvs34",
       {},
-      '{"behind":{"side0":true,"side1":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"live":true,"livel":true,"livef":true,"lives":true,"livew":true},"fp":{"side0":false,"side1":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"live":false,"livel":false,"livef":false,"lives":false,"livew":false}}',
+      '{"behind":{"side0":true,"side1":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"live":true,"livel":true,"livef":true,"lives":true,"livew":true}}',
     ],
     [
       "zero-first",
@@ -544,100 +580,101 @@ describe("the defaults of the chips' view state (the forEach of buildChips, line
       "",
       "at2",
       { side0: "0", side1: "10" },
-      '{"behind":{"side0":true,"side1":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"live":true,"livel":true,"livef":true,"lives":true,"livew":true},"fp":{"side0":true,"side1":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"live":false,"livel":false,"livef":false,"lives":false,"livew":false}}',
+      '{"behind":{"side0":true,"side1":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"live":true,"livel":true,"livef":true,"lives":true,"livew":true}}',
     ],
   ])(
     "fills the defaults of the real beams of the %s page when nothing is stored",
     (_name, img, sec, live, over, expected) => {
       const fields = fieldsOf(img, sec, live, over);
       const beams = beamList(parseSettings(fields, combined(img, sec)), namesOf(img, live));
-      const r = chipDefaults(beams, {}, {});
-      expect(JSON.stringify({ behind: r.behind, fp: r.fp })).toBe(expected);
+      const r = chipDefaults(beams, {});
+      expect(JSON.stringify({ behind: r })).toBe(expected);
     },
   );
 
   it("gives the page as it starts these states", () => {
     const r = runCase(CASES[0] as Case);
-    expect(JSON.stringify({ behind: r.defaults.behind, fp: r.defaults.fp })).toBe(
-      '{"behind":{"side0":true,"side1":false,"side2":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"down2":true,"live":true,"livel":true,"livef":true,"lives":true,"livew":true},"fp":{"cone0":true,"cone1":true,"down0":true,"down1":true,"down2":false,"live":false,"livel":false,"side0":false,"side1":false,"livef":false,"lives":false,"livew":false}}',
+    expect(JSON.stringify({ behind: r.defaults })).toBe(
+      '{"behind":{"side0":true,"side1":false,"side2":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"down2":true,"live":true,"livel":true,"livef":true,"lives":true,"livew":true}}',
     );
   });
 
-  it("shows a SideScan beam in the view from behind only for the first frequency, and in the footprints only where its fraction of the widest fan is zero or no number", () => {
-    const beam = (id: string, kf?: number, kind?: string): ChipBeam => ({
-      id,
-      eq: "ss",
-      name: id,
-      col: "c",
-      dash: "",
-      ...(kf === undefined ? {} : { kf }),
-      ...(kind === undefined ? {} : { kind }),
-    });
-    const list = [
-      beam("side0", 1),
-      beam("side1", 0.5),
-      beam("side12", 0.25),
-      beam("side2", 0),
-      beam("sidex", Number.NaN),
-      beam("other", undefined),
-      beam("live", undefined, "at"),
-      beam("down2", undefined),
-      beam("down1", undefined, "fan"),
-      beam("side20", 0.1),
-      beam("aside1", 0.1),
-    ];
-    const r = chipDefaults(list, {}, {});
-    expect(r.behind).toEqual({
+  const sideBeam = (id: string): ChipBeam => ({
+    id,
+    eq: "ss",
+    name: id,
+    col: "c",
+    dash: "",
+  });
+  const sideList = [
+    "side0",
+    "side1",
+    "side12",
+    "side2",
+    "sidex",
+    "other",
+    "live",
+    "down2",
+    "down1",
+    "side20",
+    "aside1",
+  ].map(sideBeam);
+
+  it("hides from behind the beams whose id is exactly side1 or side2, not one that only starts with them", () => {
+    expect(chipDefaults(sideList, {})).toEqual({
       side0: true,
       side1: false,
-      side12: false,
+      side12: true,
       side2: false,
       sidex: true,
       other: true,
       live: true,
       down2: true,
       down1: true,
-      side20: false,
+      side20: true,
       aside1: true,
-    });
-    expect(r.fp).toEqual({
-      side0: false,
-      side1: false,
-      side12: false,
-      side2: true,
-      sidex: true,
-      other: true,
-      live: false,
-      down2: false,
-      down1: true,
-      side20: false,
-      aside1: false,
     });
   });
 
   it("keeps a state that is set, whatever it is, and sets only what is undefined", () => {
     const list: ChipBeam[] = [
-      { id: "a", eq: "ss", name: "a", col: "c", dash: "", kf: 1 },
-      { id: "b", eq: "ss", name: "b", col: "c", dash: "", kf: 1 },
-      { id: "c", eq: "ss", name: "c", col: "c", dash: "", kf: 1 },
+      { id: "a", eq: "ss", name: "a", col: "c", dash: "" },
+      { id: "b", eq: "ss", name: "b", col: "c", dash: "" },
+      { id: "c", eq: "ss", name: "c", col: "c", dash: "" },
     ];
     const behind = { a: false, b: undefined } as unknown as Record<string, boolean>;
-    const fp = { a: true, c: null } as unknown as Record<string, boolean>;
-    const r = chipDefaults(list, behind, fp);
-    expect(r.behind).toEqual({ a: false, b: true, c: true });
-    expect(r.fp).toEqual({ a: true, b: false, c: null });
-    expect(Object.keys(r.behind)).toEqual(["a", "b", "c"]);
+    const r = chipDefaults(list, behind);
+    expect(r).toEqual({ a: false, b: true, c: true });
+    expect(Object.keys(r)).toEqual(["a", "b", "c"]);
   });
 
-  it("does not change the states it is given, and gives states of their own", () => {
-    const list: ChipBeam[] = [{ id: "a", eq: "ss", name: "a", col: "c", dash: "", kf: 1 }];
+  it("does not change the states it is given, and gives a state of its own", () => {
+    const list: ChipBeam[] = [{ id: "a", eq: "ss", name: "a", col: "c", dash: "" }];
     const behind: Record<string, boolean> = {};
-    const fp: Record<string, boolean> = {};
-    const r = chipDefaults(list, behind, fp);
+    const r = chipDefaults(list, behind);
     expect(behind).toEqual({});
-    expect(fp).toEqual({});
-    expect(r.behind).not.toBe(behind);
-    expect(r.fp).not.toBe(fp);
+    expect(r).not.toBe(behind);
+  });
+
+  describe("a beam whose id is a name every object has", () => {
+    // `__proto__` is left out: assigning to it sets the prototype and makes no entry, which is
+    // another matter than the lookup these rows pin
+    const INHERITED = ["constructor", "toString", "hasOwnProperty", "valueOf"];
+    const oneBeam = (id: string): ChipBeam[] => [{ id, eq: "ss", name: id, col: "c", dash: "" }];
+
+    it.each(INHERITED)(
+      "sets the default of %s when the state holds no entry of that name",
+      (id) => {
+        const r = chipDefaults(oneBeam(id), {});
+        expect(Object.keys(r)).toEqual([id]);
+        expect(r[id]).toBe(true);
+      },
+    );
+
+    it.each(INHERITED)("keeps an entry of its own for %s, whatever it is", (id) => {
+      const own = JSON.parse(`{"${id}":false}`) as Record<string, boolean>;
+      expect(chipDefaults(oneBeam(id), own)[id]).toBe(false);
+    });
   });
 });
 
@@ -728,15 +765,15 @@ describe("the groups of chips (fillChips, lines 1844 to 1865)", () => {
     expect(chipGroups(SYN_NAMES, only, {})).toEqual([]);
   });
 
-  it("writes the names of the groups as they are, without escaping them", () => {
+  it("writes the names of the groups and of the beams as texts, escaped", () => {
     const beams: ChipBeam[] = [
       { id: "a", eq: "ss", name: "S<b> 1", col: "c1", dash: "" },
       { id: "b", eq: "ds", name: "D& 2", col: "c2", dash: "" },
       { id: "c", eq: "at", name: 'L" 3', col: "c3", dash: "" },
     ];
     const groups = chipGroups({ side: "S<b>", down: "D&", live: 'L"' }, beams, { a: true });
-    expect(dig(wrapHtml(groups))).toBe("d372ca50:1369");
-    expect(groups.map((g) => g.heading)).toEqual(["S<b>", "D&", 'L"']);
+    expect(dig(wrapHtml(groups))).toBe("28eae356:1379");
+    expect(groups.map((g) => g.heading)).toEqual(["S&lt;b&gt;", "D&amp;", 'L"']);
   });
 
   it("lists the live sonar's beams in one group, the wide one marked with its sonar", () => {
@@ -776,6 +813,42 @@ describe("the groups of chips (fillChips, lines 1844 to 1865)", () => {
     ];
     const groups = chipGroups(SYN_NAMES, beams, { toString: true });
     expect(dig(wrapHtml(groups))).toBe("19f3d5af:1381");
+  });
+
+  describe("a beam whose id is a name every object has", () => {
+    const INHERITED = ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"];
+    const pressedOf = (id: string, behind: Readonly<Record<string, boolean>>): boolean[] =>
+      chipGroups(
+        SYN_NAMES,
+        [{ id, eq: "ss", name: "SideScan 1", col: "c", dash: "" }],
+        behind,
+      ).flatMap((g) => g.items.map((i) => i.pressed));
+
+    it.each(INHERITED)(
+      "is not pressed for %s when the saved state holds no entry of that name",
+      (id) => {
+        expect(pressedOf(id, {})).toEqual([false]);
+        expect(pressedOf(id, { other: true })).toEqual([false]);
+      },
+    );
+
+    it.each(INHERITED)("is pressed for %s when the saved state holds its own entry, true", (id) => {
+      // JSON.parse makes `__proto__` an own entry, which an object literal does not
+      const own = JSON.parse(`{"${id}":true}`) as Record<string, boolean>;
+      expect(pressedOf(id, own)).toEqual([true]);
+    });
+
+    it.each(INHERITED)("is not pressed for %s when its own entry is false", (id) => {
+      const own = JSON.parse(`{"${id}":false}`) as Record<string, boolean>;
+      expect(pressedOf(id, own)).toEqual([false]);
+    });
+
+    it("is pressed or not as its own entry says for an id that is no such name, the empty id included", () => {
+      expect(pressedOf("", { "": true })).toEqual([true]);
+      expect(pressedOf("", {})).toEqual([false]);
+      expect(pressedOf("side0", { side0: true })).toEqual([true]);
+      expect(pressedOf("side0", { side0: false })).toEqual([false]);
+    });
   });
 });
 
@@ -822,12 +895,11 @@ describe("the legend (drawnLegend, lines 1867 to 1870)", () => {
     );
   });
 
-  // Added after the module was written (review round 1). The earlier page reads `eq[b.eq]` on a
-  // plain object (line 1867), so a beam whose key is a name every object has counts as on. No beam
-  // of the page has such a key, and the page's list cannot be given another, so the expected values
-  // are read off the line, not printed by it.
+  // The earlier page reads `eq[b.eq]` on a plain object (line 1867), so a beam whose key is a name
+  // every object has counts as on. No beam of the page has such a key; the page looks the sonar up
+  // among the sonars it has, so such a beam is not counted.
   it.each(["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"])(
-    "counts a beam whose sonar key is %s as one of a sonar that is on",
+    "does not count a beam whose sonar key is %s, a name every object has",
     (key) => {
       const beams: ChipBeam[] = [
         { id: "a", eq: "ss", name: "A", col: "c", dash: "" },
@@ -842,7 +914,7 @@ describe("the legend (drawnLegend, lines 1867 to 1870)", () => {
         dual: false,
         atw: false,
       };
-      expect(drawnLegend([beams[0] as ChipBeam], beams, eq).count).toBe("1 of 2 shown");
+      expect(drawnLegend([beams[0] as ChipBeam], beams, eq).count).toBe("1 of 1 shown");
     },
   );
 
@@ -852,11 +924,11 @@ describe("the legend (drawnLegend, lines 1867 to 1870)", () => {
     expect(drawnLegend([], beams, eq).count).toBe("0 of 0 shown");
   });
 
-  it("writes a name as it is, without escaping it", () => {
+  it("writes a name as a text, escaped", () => {
     const beam: ChipBeam = { id: "a", eq: "ss", name: "A<b> & c", col: "c", dash: "2 3" };
     const eq: Equipment = { ss: true, "2d": false, ds: false, at: false, dual: false, atw: false };
     expect(drawnLegend([beam], [beam], eq).html).toBe(
-      '<span><span class="sw" style="border-top:2.5px dotted c"></span>A<b> & c</span>',
+      '<span><span class="sw" style="border-top:2.5px dotted c"></span>A&lt;b&gt; &amp; c</span>',
     );
   });
 });
@@ -900,7 +972,7 @@ interface RecordedScenario {
   locale: string;
   fields: Record<string, string | boolean>;
   seed: { v: unknown; ui: object } | null;
-  ui: { behind: Record<string, boolean>; fp: Record<string, boolean> };
+  ui: { behind: Record<string, boolean> };
 }
 
 interface RecordedFile {
@@ -1010,25 +1082,22 @@ describe("against the recorded page", () => {
     const img = text("img-p");
     const sec = text("img-s");
     const live = text("live-p");
-    const settings = parseSettings(fields, combined(img, sec));
+    const settings = parseSettings(fields, earlierCombination(img, sec));
     const names = namesOf(img, live);
     const eq = equipment(fields, livePreset(live));
     const beams = beamList(settings, names);
     const state = loadState(storageOf(scenario.seed === null ? undefined : scenario.seed.ui));
-    const defaults = chipDefaults(beams, state.ui.behind, state.ui.fp);
+    const defaults = chipDefaults(beams, state.ui.behind);
 
     it("saves the view state of the beams as the earlier page saved it, in the same order", () => {
       expect([scenario.name, scenario.scheme]).toEqual([name, scheme]);
-      expect(JSON.stringify(Object.entries(defaults.behind))).toBe(
+      expect(JSON.stringify(Object.entries(defaults))).toBe(
         JSON.stringify(Object.entries(scenario.ui.behind)),
-      );
-      expect(JSON.stringify(Object.entries(defaults.fp))).toBe(
-        JSON.stringify(Object.entries(scenario.ui.fp)),
       );
     });
 
     it("leaves the chips as the earlier page left them", () => {
-      const html = wrapHtml(chipGroups(names, beams, defaults.behind));
+      const html = wrapHtml(chipGroups(names, beams, defaults));
       // The chips are short, so the recording holds them in full and a difference shows. The
       // shell hides the chips of a sonar that is off (`hidden`, line 269), which is not the chips'.
       const left = recorded(at, "allb-chips")?.html;
@@ -1052,7 +1121,7 @@ describe("against the recorded page", () => {
       }
       expect(counts).toHaveLength(5);
       expect(legends).toHaveLength(4);
-      const legend = drawnLegend(cmpList(settings, names, eq, defaults.behind), beams, eq);
+      const legend = drawnLegend(cmpList(settings, names, eq, defaults), beams, eq);
       for (const key of counts) expect(recorded(at, key)?.text).toBe(legend.count);
       for (const key of legends) {
         expect(sameContent(recorded(at, key)?.html, asRead(legend.html + CHANGE_BUTTON))).toBe(

@@ -7,6 +7,8 @@
  * the rows and the frequency buttons stay with the shell, which adds them after
  * it has applied a view.
  */
+import { escAttr, escText } from "./format";
+import { ownEntry } from "./own";
 import { EX, IBR, type IMG, LBR } from "./presets";
 import { confTag, IMG_RATED, LIVE_RATED } from "./sources";
 import type {
@@ -68,18 +70,9 @@ export const TRANSDUCERS: Readonly<Record<keyof typeof IMG, ImagingPreset>> = {
 const FALLBACK_IMAGING = TRANSDUCERS.lowrance;
 const FALLBACK_LIVE = LIVE_RATED.at2;
 
-/**
- * The entry of a registry by a key that a field gives. A plain property read,
- * as the earlier page does it; the fields only ever give a key of the registry
- * or an empty text.
- */
-function entry<T>(registry: Readonly<Record<string, T>>, key: string): T | undefined {
-  return registry[key];
-}
-
 /** One option of a list. */
 function option(value: string, label: string): string {
-  return `<option value="${value}">${label}</option>`;
+  return `<option value="${escAttr(value)}">${escText(label)}</option>`;
 }
 
 /**
@@ -95,7 +88,7 @@ export function primaryView(): SectionView {
 
 /** The chosen imaging transducer (`PI`, line 172). `key` is the value of `img-p`. */
 export function primary(key: string): ImagingPreset {
-  return entry(TRANSDUCERS, key) ?? FALLBACK_IMAGING;
+  return ownEntry(TRANSDUCERS, key) ?? FALLBACK_IMAGING;
 }
 
 /**
@@ -103,8 +96,20 @@ export function primary(key: string): ImagingPreset {
  * `primaryKey` is the value of `img-p`, `key` that of `img-s`.
  */
 export function secondary(primaryKey: string, key: string): ImagingPreset | null {
-  const s = entry(TRANSDUCERS, key);
-  return key !== "" && s !== undefined && key !== primaryKey ? s : null;
+  const offered = offeredSecond(primaryKey).find(([offeredKey]) => offeredKey === key);
+  return offered ? offered[1] : null;
+}
+
+/**
+ * The presets the list of second transducers offers (`fillSec`, lines 174 to
+ * 177): the other presets of the first one's brand, none for the brand
+ * "other". With no or an unknown first transducer the first one is the
+ * fallback, so the fallback itself is not offered (the Decision of 2026-12-02).
+ */
+function offeredSecond(primaryKey: string): [string, ImagingPreset][] {
+  const first = primary(primaryKey);
+  if (first.brand === OTHER) return [];
+  return Object.entries(TRANSDUCERS).filter(([, p]) => p !== first && p.brand === first.brand);
 }
 
 /**
@@ -113,11 +118,7 @@ export function secondary(primaryKey: string, key: string): ImagingPreset | null
  * brand. `primaryKey` is the value of `img-p`, `current` that of `img-s`.
  */
 export function secondaryView(primaryKey: string, current: string): SectionView {
-  const brand = primary(primaryKey).brand;
-  const offered =
-    brand === OTHER
-      ? []
-      : Object.entries(TRANSDUCERS).filter(([key, p]) => key !== primaryKey && p.brand === brand);
+  const offered = offeredSecond(primaryKey);
   const html = option("", "None") + offered.map(([key, p]) => option(key, p.label)).join("");
   return {
     "img-s": { html, value: offered.some(([key]) => key === current) ? current : "" },
@@ -133,7 +134,7 @@ export function secondaryView(primaryKey: string, current: string): SectionView 
 export function liveView(primaryKey: string, current: string): SectionView {
   const brand = primary(primaryKey).brand;
   const offered = Object.entries(LIVE_RATED).filter(([key]) => {
-    const liveBrand = entry(LBR, key);
+    const liveBrand = ownEntry(LBR, key);
     return brand === OTHER || liveBrand === brand || liveBrand === OTHER;
   });
   const html = offered.map(([key, p]) => option(key, p.label)).join("");
@@ -149,40 +150,69 @@ function sameAs(c: ConeData): string {
 
 /**
  * The transducer the page calculates with (`PC`, lines 188 to 193): the first
- * one, or the first with the frequencies only the second has, each marked with
- * the second's short name. `primaryKey` is the value of `img-p`, `secondaryKey`
+ * one, or the first with the frequencies of the second, each marked with the
+ * second's short name (`merged()` says how a frequency both have is listed). `primaryKey` is the value of `img-p`, `secondaryKey`
  * that of `img-s`.
  */
 export function combined(primaryKey: string, secondaryKey: string): Preset {
   const p = primary(primaryKey);
   const s = secondary(primaryKey, secondaryKey);
-  if (s === null) return p;
+  return s === null ? p : merged(p, s);
+}
+
+/** The note's closing sentence for a pair with no frequency in common, and for a pair with one. */
+const NOTE_ADDED = "Only the frequencies the second transducer adds are listed for it.";
+const NOTE_SHARED =
+  "Every frequency of the second transducer is listed for it, marked with its name. A frequency both transducers have is listed once for each, marked with the name of its transducer, with its own angle and range.";
+
+/**
+ * The first transducer with the frequencies of the second, each marked with the
+ * second's short name (`PC`, lines 190 to 193; the earlier page left out a
+ * frequency the first one has, the decision of 2026-12-02 lists it for each).
+ * The first one's rows come first, in its order, then the second's rows that
+ * the first has no counterpart for, in the second's order, then the second's
+ * rows of a frequency both have, in the second's order. So every row the earlier
+ * page listed keeps its place, and a saved choice or angle (by row number) still
+ * means the same row. A frequency both have is marked with the first one's short
+ * name in the first one's row too, so the two rows tell the transducers apart;
+ * the first one's other rows stay as they are.
+ */
+export function merged(p: ImagingPreset, s: ImagingPreset): Preset {
+  let shared = false;
   const merge = (a: readonly Cone[], b: readonly Cone[]): Cone[] => {
-    const have = a.map(sameAs);
-    return a.concat(
-      b
-        .filter((c) => have.indexOf(sameAs(c)) < 0)
-        .map((c) => ({
-          f: `${c.f} (${s.short})`,
-          n: c.n,
-          a: c.a,
-          r: c.r,
-          src: c.src,
-          c: c.c,
-          s: c.s,
-          rc: c.rc,
-          rs: c.rs,
-          sec: true,
-        })),
-    );
+    const inFirst = new Set(a.map(sameAs));
+    const inSecond = new Set(b.map(sameAs));
+    const first = a.map((c) => {
+      if (!inSecond.has(sameAs(c))) return c;
+      shared = true;
+      return { ...c, f: `${c.f} (${p.short})` };
+    });
+    const mark = (c: Cone): Cone => ({
+      f: `${c.f} (${s.short})`,
+      n: c.n,
+      a: c.a,
+      r: c.r,
+      src: c.src,
+      c: c.c,
+      s: c.s,
+      rc: c.rc,
+      rs: c.rs,
+      sec: true,
+    });
+    const added = b.filter((c) => !inFirst.has(sameAs(c))).map(mark);
+    const again = b.filter((c) => inFirst.has(sameAs(c))).map(mark);
+    return first.concat(added, again);
   };
+  const cone = merge(p.cone, s.cone);
+  const down = merge(p.down, s.down);
+  const side = merge(p.side, s.side);
   return {
     label: `${p.label} + ${s.label}`,
     names: p.names,
-    note: `${p.note} Second transducer, ${s.label}: ${s.note} Only the frequencies the second transducer adds are listed for it.`,
-    cone: merge(p.cone, s.cone),
-    down: merge(p.down, s.down),
-    side: merge(p.side, s.side),
+    note: `${p.note} Second transducer, ${s.label}: ${s.note} ${shared ? NOTE_SHARED : NOTE_ADDED}`,
+    cone,
+    down,
+    side,
     edge: p.edge,
     edgeSrc: p.edgeSrc,
   };
@@ -190,7 +220,7 @@ export function combined(primaryKey: string, secondaryKey: string): Preset {
 
 /** The chosen live sonar (`PL`, line 194). `key` is the value of `live-p`. */
 export function livePreset(key: string): LivePreset {
-  return entry(LIVE_RATED, key) ?? FALLBACK_LIVE;
+  return ownEntry(LIVE_RATED, key) ?? FALLBACK_LIVE;
 }
 
 /**
@@ -215,7 +245,7 @@ export function namesOf(primaryKey: string, liveKey: string): Names {
  * element when it is not empty and the element does not show it already.
  */
 export function nameFor(names: Names, key: string): string | undefined {
-  return entry({ ...names }, key);
+  return ownEntry({ ...names }, key);
 }
 
 /** The label of the choice of two live transducers (`setNames`, line 200). */
@@ -225,7 +255,7 @@ export function namesView(names: Names): SectionView {
 
 /** One row of a preset card: a labelled angle field with its default and its source (`arow`, lines 202 to 205). */
 function arow(id: string, label: string, val: number, src: string): string {
-  return `<div class="arow"><label for="${id}">${label}</label><div class="ain"><input id="${id}" type="text" inputmode="decimal" autocomplete="off" value="${val}" data-save data-def="${val}"><span>°</span></div><p class="src" data-src="${id}">${src}</p></div>`;
+  return `<div class="arow"><label for="${escAttr(id)}">${escText(label)}</label><div class="ain"><input id="${escAttr(id)}" type="text" inputmode="decimal" autocomplete="off" value="${escAttr(val)}" data-save data-def="${escAttr(val)}"><span>°</span></div><p class="src" data-src="${escAttr(id)}">${escText(src)}</p></div>`;
 }
 
 /** How a 2D frequency is labelled: its name, where it has one, then the frequency (`coneLabel`, line 206). */
@@ -249,11 +279,11 @@ export function alignOf(field: string | null, saved: SavedValue | undefined): Sa
  */
 export function anglesView(p: Preset, align: SavedValue): SectionView {
   const center = align === CENTER;
-  let h = `<p class="hint" style="color:var(--fg)">${p.note}</p>`;
+  let h = `<p class="hint" style="color:var(--fg)">${escText(p.note)}</p>`;
   h += `<div class="agrp" data-eq="2d"><h3>2D sonar, full cone width</h3>${p.cone
     .map((c, i) => arow(`cone${i}`, coneLabel(c), c.a, c.src + confTag(c.c)))
     .join("")}<p class="err" id="a2d-err" hidden></p></div>`;
-  h += `<div class="agrp" data-eq="ds"><h3>${p.names.down}</h3>${p.down
+  h += `<div class="agrp" data-eq="ds"><h3>${escText(p.names.down)}</h3>${p.down
     .map((c, i) => arow(`down${i}`, `${c.f}, fan side to side`, c.a, c.src + confTag(c.c)))
     .join("")}${arow(
     "dst",
@@ -261,7 +291,7 @@ export function anglesView(p: Preset, align: SavedValue): SectionView {
     THICKNESS.dst,
     EX + confTag(EXAMPLE),
   )}<p class="err" id="ads-err" hidden></p></div>`;
-  h += `<div class="agrp" data-eq="ss"><h3>${p.names.side}, each side</h3>${p.side
+  h += `<div class="agrp" data-eq="ss"><h3>${escText(p.names.side)}, each side</h3>${p.side
     .map((c, i) => arow(`side${i}`, `${c.f}, fan width`, c.a, c.src + confTag(c.c)))
     .join("")}${arow(
     "sso",
@@ -288,10 +318,15 @@ type Frequencies = Pick<UiState, "f2d" | "fds" | "ssf">;
  * The chosen frequencies once the angles are written (`buildImg`, line 214): a
  * choice the transducer has no frequency for goes back to the first. `ui` is
  * the saved view state, `p` is `combined()`. Returns the three choices; the
- * shell puts them into the saved view state.
+ * shell puts them into the saved view state. A choice is kept only when it is
+ * the text of the number of one of the transducer's frequencies, as the
+ * buttons write it (`"1"`, not `"01"`, `" 1 "`, `1` or `true`); any other
+ * saved value is ignored and the first frequency is chosen (the Decision of
+ * 2026-12-02).
  */
 export function frequencyChoice(ui: Frequencies, p: Preset): Frequencies {
-  const kept = (chosen: string, count: number): string => (Number(chosen) < count ? chosen : "0");
+  const kept = (chosen: unknown, count: number): string =>
+    Array.from({ length: count }, (_, i) => String(i)).find((text) => text === chosen) ?? "0";
   return {
     f2d: kept(ui.f2d, p.cone.length),
     fds: kept(ui.fds, p.down.length),
@@ -304,7 +339,7 @@ export function frequencyChoice(ui: Frequencies, p: Preset): Frequencies {
  * (`buildLive`, lines 217 to 221). `p` is `livePreset()`.
  */
 export function liveAnglesView(p: LivePreset): SectionView {
-  const h = `<div class="agrp"><h3>${p.names.live}</h3>${arow(
+  const h = `<div class="agrp"><h3>${escText(p.names.live)}</h3>${arow(
     "atw",
     "Fan width",
     p.w,

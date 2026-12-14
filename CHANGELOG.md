@@ -3,6 +3,29 @@
 What a visitor to the acuteping page can see changed in each release of this
 repository, newest first.
 
+## 0.4.0 - 2026-12-14
+
+- Presets: Garmin LiveScope 2 (Forward, Down and Perspective modes), Accuphy
+  PingLive and Accuphy PingLive Mini are added. The DownScan angles of the
+  Recon Active Imaging nose cone, taken from the Blue Bottle Marine dealer
+  guide, are now rated 2 of 5 instead of 3. The texts on which beam angles
+  Lowrance and Garmin publish are more careful.
+- Light and shadow draws what one ping draws as five consecutive pings in one
+  continuous view with a key, and ties that picture to the flashlight picture
+  by the same beam name and colour.
+- The rod tip picture is drawn from behind the boat with the borders of Zone 1
+  and Zone 2, and shows the angler and the rod as a figure. A new field,
+  "Transducer position across the boat", takes where the transducer sits.
+- The footer has a Version history link, an Offline Usage paragraph with a
+  Download link, and separate addresses for disputes and for questions. A text
+  under the title explains Quick Boat and Full Lab.
+- A box whose value you changed has an orange background.
+- Many fixes. The depth, range, speed and angle fields refuse more bad values,
+  with messages that agree. Results no longer show NaN or a minus sign before
+  a zero. Axis labels no longer overlap up to 12,000 m. The footprint is right
+  for a mount past straight down. The page runs on browsers that lack
+  Array.at or the HTML dialog.
+
 ## 0.3.0 - 2026-12-01
 
 - The page has a metric and imperial switch in the header and in Settings.

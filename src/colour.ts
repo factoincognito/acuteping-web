@@ -5,22 +5,33 @@
  */
 import type { Rgb } from "./types";
 
+/**
+ * `Math`, looked up once. The loops over the pixels of a picture call these
+ * helpers millions of times, and where the tests run a look-up of the global
+ * costs about a hundred times that of a module-level constant.
+ */
+const M = Math;
+
 /** A number from 0 to 1 that is always the same for the same two whole numbers. */
 export function hash(x: number, y: number): number {
-  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  let h = (M.imul(x, 374761393) + M.imul(y, 668265263)) | 0;
+  h = M.imul(h ^ (h >>> 13), 1274126177);
   h = h ^ (h >>> 16);
   return (h >>> 0) / 4294967295;
 }
 
+/**
+ * An intensity from 0 to 1. A NaN, which no signal gives, is 0, the colour of
+ * no echo: it must not reach a channel or a stop index.
+ */
 function clamp01(intensity: number): number {
-  return Math.max(0, Math.min(1, intensity));
+  return Number.isNaN(intensity) ? 0 : M.max(0, M.min(1, intensity));
 }
 
 /** The colour of the live sonar's palette for an intensity from 0 to 1. */
 export function mapLive(intensity: number): Rgb {
   const i = clamp01(intensity);
-  return [Math.round(255 * i ** 0.8), Math.round(200 * i ** 1.05), Math.round(90 * i ** 1.6)];
+  return [M.round(255 * i ** 0.8), M.round(200 * i ** 1.05), M.round(90 * i ** 1.6)];
 }
 
 /** The stops of the 2D sonar's palette, from no echo to the strongest. */
@@ -35,21 +46,22 @@ export const map2d: readonly Rgb[] = [
 
 /**
  * The colour between the stops of a palette for an intensity from 0 to 1.
- * Throws a TypeError for an intensity that is NaN and for fewer than two
- * stops, where the earlier page fails in the same way.
+ * A NaN intensity is no echo and gives the first stop (the earlier page
+ * threw a TypeError for it). Throws a TypeError for fewer than two stops,
+ * where the earlier page fails in the same way.
  */
 export function lerpColor(stops: readonly Rgb[], intensity: number): Rgb {
   const n = stops.length - 1;
   const f = clamp01(intensity) * n;
-  const i = Math.min(Math.floor(f), n - 1);
+  const i = M.min(M.floor(f), n - 1);
   const t = f - i;
   const from = stops[i];
   const to = stops[i + 1];
   if (!from || !to) throw new TypeError(`no colour stop at ${i} of ${stops.length}`);
   return [
-    Math.round(from[0] + (to[0] - from[0]) * t),
-    Math.round(from[1] + (to[1] - from[1]) * t),
-    Math.round(from[2] + (to[2] - from[2]) * t),
+    M.round(from[0] + (to[0] - from[0]) * t),
+    M.round(from[1] + (to[1] - from[1]) * t),
+    M.round(from[2] + (to[2] - from[2]) * t),
   ];
 }
 
@@ -68,7 +80,7 @@ const RGB_SPACES = new RegExp(
 );
 
 function channel(text: string | undefined): number {
-  return Math.round(Math.max(0, Math.min(255, Number(text))));
+  return M.round(M.max(0, M.min(255, Number(text))));
 }
 
 function hexPair(text: string, at: number, width: number): number {

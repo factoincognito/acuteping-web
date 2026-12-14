@@ -10,11 +10,21 @@
 import { contextView, KEYS, segmentsView } from "./context";
 import { createFormatter } from "./format";
 import { equipment, parseSettings } from "./settings";
-import { combined, livePreset, namesOf, THICKNESS } from "./transducers";
-import type { RawFields, SavedValue, SectionView, UiState } from "./types";
+import { livePreset, merged, namesOf, primary, THICKNESS, TRANSDUCERS } from "./transducers";
+import type { Cone, RawFields, SavedValue, SectionView, UiState } from "./types";
 
 /** The html a view writes to an element, or a text that equals nothing when it writes none. */
 const htmlOf = (view: SectionView, key: string): string => view[key]?.html ?? `no html for ${key}`;
+
+/**
+ * The first transducer joined with any second one, as the earlier page's `PC` joins them: also a
+ * second of another brand. The page itself takes only a second of the first one's brand;
+ * the expected values below are of the joined presets, so they hold for any pair.
+ */
+function combined(first: string, second: string): ReturnType<typeof merged> {
+  const s = Object.entries(TRANSDUCERS).find(([key]) => key === second)?.[1];
+  return s && second !== first ? merged(primary(first), s) : primary(first);
+}
 
 /**
  * The fields of the page as it starts, for the given transducers, with some
@@ -52,12 +62,44 @@ function fieldsOf(over: RawFields = {}, first = "lowrance", second = "", live = 
   return { ...fields, ...over };
 }
 
-/** The context lines of a page with the given fields, in a locale. */
-function contextOf(fields: RawFields, locale: string): SectionView {
+/**
+ * The combination of two transducers as the earlier page made it, taken from
+ * the combination the page makes now (the one difference of the decision of
+ * 2026-12-02): a frequency both have is listed once, with the first one's
+ * figures and no mark, and the second one's row for it (one of the last rows of the list) is left out. The
+ * recording holds the earlier lists, and the saved choices of a frequency
+ * count their rows.
+ */
+function earlierCombination(first: string, second: string): ReturnType<typeof merged> {
+  const p = combined(first, second);
+  const [a, b] = [primary(first), Object.entries(TRANSDUCERS).find(([key]) => key === second)?.[1]];
+  if (b === undefined || second === first) return p;
+  const unmarked = (c: Cone, short: string): string => c.f.replace(` (${short})`, "");
+  const key = (c: Cone, short: string): string =>
+    `${c.n || ""}|${unmarked(c, short).replace(/ CHIRP$/, "")}`;
+  const list = (rows: readonly Cone[]): Cone[] => {
+    const shared = new Set(
+      rows.filter((c) => !c.sec && c.f.endsWith(` (${a.short})`)).map((c) => key(c, a.short)),
+    );
+    return rows
+      .filter((c) => !(c.sec && shared.has(key(c, b.short))))
+      .map((c) => (c.sec || !shared.has(key(c, a.short)) ? c : { ...c, f: unmarked(c, a.short) }));
+  };
+  return { ...p, cone: list(p.cone), down: list(p.down), side: list(p.side) };
+}
+
+/**
+ * The context lines of a page with the given fields, in a locale. `earlier`:
+ * the transducers are those of the earlier page's lists (a recorded scenario).
+ */
+function contextOf(fields: RawFields, locale: string, earlier = false): SectionView {
   const first = String(fields["img-p"]);
   const live = String(fields["live-p"]);
   return contextView({
-    settings: parseSettings(fields, combined(first, String(fields["img-s"]))),
+    settings: parseSettings(
+      fields,
+      (earlier ? earlierCombination : combined)(first, String(fields["img-s"])),
+    ),
     eq: equipment(fields, livePreset(live)),
     names: namesOf(first, live),
     fmt: createFormatter(locale),
@@ -188,7 +230,7 @@ describe("contextView: the settings a section shows above its tools (lines 275 t
     ],
     [
       "large values are not grouped",
-      { dep: "1234.56", sog: "1e3", ssr: "100000", atr: "1e21", zt: "1000" },
+      { dep: "1234.56", sog: "1000", ssr: "100000", atr: "1000000000000000000000", zt: "1000" },
       [
         "Depth=1234.6 m|Range=100000.0 m|Fans=85° / 36°",
         "Depth=1234.6 m|2D=50° / 20°|DownScan=51° / 30°|SOG=1000.0 kn",
@@ -199,13 +241,13 @@ describe("contextView: the settings a section shows above its tools (lines 275 t
       ],
     ],
     [
-      "negative values and minus zero are shown as they are",
+      "negative values are shown as they are, and minus zero as zero",
       { dep: "-3", sog: "-0.5", ssr: "-40", atr: "-0", zt: "-0" },
       [
         "Depth=-3.0 m|Range=-40.0 m|Fans=85° / 36°",
         "Depth=-3.0 m|2D=50° / 20°|DownScan=51° / 30°|SOG=-0.50 kn",
-        "Depth=-3.0 m|Transducer=-0.00 m down|Range=-0.00 m|Slice=135° × 18°",
-        "Depth=-3.0 m|SideScan range=-40.0 m|ActiveTarget 2 range=-0.00 m",
+        "Depth=-3.0 m|Transducer=0.00 m down|Range=0.00 m|Slice=135° × 18°",
+        "Depth=-3.0 m|SideScan range=-40.0 m|ActiveTarget 2 range=0.00 m",
         "SOG=-0.50 kn",
         "Depth=-3.0 m",
       ],
@@ -213,6 +255,18 @@ describe("contextView: the settings a section shows above its tools (lines 275 t
     [
       "a distance or speed that is no number is a dash",
       { dep: "", sog: "abc", ssr: " ", atr: "1e309", zt: "x" },
+      [
+        "Depth=— m|Range=— m|Fans=85° / 36°",
+        "Depth=— m|2D=50° / 20°|DownScan=51° / 30°|SOG=— kn",
+        "Depth=— m|Transducer=— m down|Range=— m|Slice=135° × 18°",
+        "Depth=— m|SideScan range=— m|ActiveTarget 2 range=— m",
+        "SOG=— kn",
+        "Depth=— m",
+      ],
+    ],
+    [
+      "a distance or speed typed as an exponent, hex or with a plus sign is a dash",
+      { dep: "1e1", sog: "0x2", ssr: "+40", atr: "1e1", zt: "0b1" },
       [
         "Depth=— m|Range=— m|Fans=85° / 36°",
         "Depth=— m|2D=50° / 20°|DownScan=51° / 30°|SOG=— kn",
@@ -244,23 +298,23 @@ describe("contextView: the settings a section shows above its tools (lines 275 t
       ],
     ],
     [
-      "an angle that is no number is written as NaN",
+      "an angle that is no number is written as a dash",
       { cone0: "", down1: "x", side0: " ", atw: "", att: "abc" },
       [
-        "Depth=10.0 m|Range=40.0 m|Fans=NaN° / 36°",
-        "Depth=10.0 m|2D=NaN° / 20°|DownScan=51° / NaN°|SOG=2.0 kn",
-        "Depth=10.0 m|Transducer=0.50 m down|Range=30.0 m|Slice=NaN° × NaN°",
+        "Depth=10.0 m|Range=40.0 m|Fans=—° / 36°",
+        "Depth=10.0 m|2D=—° / 20°|DownScan=51° / —°|SOG=2.0 kn",
+        "Depth=10.0 m|Transducer=0.50 m down|Range=30.0 m|Slice=—° × —°",
         CMP,
         DB,
         DEPTH,
       ],
     ],
     [
-      "negative angles and minus zero are shown as they are",
+      "negative angles are shown as they are, and an angle that rounds to zero as 0°",
       { cone0: "-5", down0: "-0", side1: "-0.4", atw: "-135", att: "-0.6" },
       [
-        "Depth=10.0 m|Range=40.0 m|Fans=85° / -0°",
-        "Depth=10.0 m|2D=-5° / 20°|DownScan=-0° / 30°|SOG=2.0 kn",
+        "Depth=10.0 m|Range=40.0 m|Fans=85° / 0°",
+        "Depth=10.0 m|2D=-5° / 20°|DownScan=0° / 30°|SOG=2.0 kn",
         "Depth=10.0 m|Transducer=0.50 m down|Range=30.0 m|Slice=-135° × -1°",
         CMP,
         DB,
@@ -323,8 +377,8 @@ describe("contextView: the settings a section shows above its tools (lines 275 t
       "hb_xm9hw",
       "ml2",
       [
-        "Depth=10.0 m|Range=40.0 m|Fans=86° / 55° / 86° / 86°",
-        "Depth=10.0 m|2D=60° / 20° / 42° / 25°|Down Imaging=75° / 45° / 75° / 75°|SOG=2.0 kn",
+        "Depth=10.0 m|Range=40.0 m|Fans=86° / 55° / 86° / 86° / 86° / 86°",
+        "Depth=10.0 m|2D=60° / 20° / 42° / 25°|Down Imaging=75° / 45° / 75° / 75° / 75° / 45°|SOG=2.0 kn",
         "Depth=10.0 m|Transducer=0.50 m down|Range=30.0 m|Slice=120° × 20°",
         "Depth=10.0 m|Side Imaging range=40.0 m|MEGA Live 2 range=30.0 m",
         DB,
@@ -362,8 +416,8 @@ describe("contextView: the settings a section shows above its tools (lines 275 t
       "lowrance_nose",
       "at2xl",
       [
-        "Depth=10.0 m|Range=40.0 m|Fans=85° / 36° / 48°",
-        "Depth=10.0 m|2D=50° / 20°|DownScan=51° / 30° / 75° / 45°|SOG=2.0 kn",
+        "Depth=10.0 m|Range=40.0 m|Fans=85° / 36° / 48° / 85°",
+        "Depth=10.0 m|2D=50° / 20° / 50° / 20°|DownScan=51° / 30° / 75° / 45°|SOG=2.0 kn",
         "Depth=10.0 m|Transducer=0.50 m down|Range=30.0 m|Slice=180° × 20°",
         "Depth=10.0 m|SideScan range=40.0 m|ActiveTarget 2 XL range=30.0 m",
         DB,
@@ -558,9 +612,9 @@ describe("segmentsView: the buttons that choose a frequency (lines 286 to 295)",
       "lowrance",
       "lowrance_nose",
       [
-        "Medium CHIRP 83 kHz*|High CHIRP 200 kHz",
+        "Medium CHIRP 83 kHz (transom HD)*|High CHIRP 200 kHz (transom HD)|Medium CHIRP 83 kHz (nosecone)|High CHIRP 200 kHz (nosecone)",
         "700 kHz CHIRP|1200 kHz CHIRP*|455 kHz (nosecone)|800 kHz (nosecone)",
-        "455 kHz CHIRP|1075 kHz CHIRP|800 kHz (nosecone)*",
+        "455 kHz CHIRP (transom HD)|1075 kHz CHIRP|800 kHz (nosecone)*|455 kHz (nosecone)",
       ],
     ],
     [
@@ -568,8 +622,18 @@ describe("segmentsView: the buttons that choose a frequency (lines 286 to 295)",
       "hb_xm9hw",
       [
         "83 kHz*|200 kHz|CHIRP Wide 140–200 kHz (XM 9 HW)|CHIRP Narrow 180–240 kHz (XM 9 HW)",
-        "455 kHz|800 kHz*|MEGA Imaging|MEGA Imaging+ (XM 9 HW)",
-        "455 kHz|800 kHz|MEGA Imaging*|MEGA Imaging+ (XM 9 HW)",
+        "455 kHz (XM 9 20)|800 kHz (XM 9 20)*|MEGA Imaging|MEGA Imaging+ (XM 9 HW)|455 kHz (XM 9 HW)|800 kHz (XM 9 HW)",
+        "455 kHz (XM 9 20)|800 kHz (XM 9 20)|MEGA Imaging*|MEGA Imaging+ (XM 9 HW)|455 kHz (XM 9 HW)|800 kHz (XM 9 HW)",
+      ],
+    ],
+    // A frequency both have is a button for each transducer, each with its transducer's name.
+    [
+      "hb_xm9hw",
+      "hb_xm14hw",
+      [
+        "CHIRP Wide 140–200 kHz (XM 9 HW)*|CHIRP Narrow 180–240 kHz (XM 9 HW)|CHIRP Wide 140–200 kHz (XM 14 HW)|CHIRP Narrow 180–240 kHz (XM 14 HW)",
+        "455 kHz (XM 9 HW)|800 kHz (XM 9 HW)*|MEGA Imaging+ (XM 9 HW)|455 kHz (XM 14 HW)|800 kHz (XM 14 HW)|MEGA Imaging+ (XM 14 HW)",
+        "455 kHz (XM 9 HW)|800 kHz (XM 9 HW)|MEGA Imaging+ (XM 9 HW)*|455 kHz (XM 14 HW)|800 kHz (XM 14 HW)|MEGA Imaging+ (XM 14 HW)",
       ],
     ],
     [
@@ -603,19 +667,22 @@ describe("segmentsView: the buttons that choose a frequency (lines 286 to 295)",
         .join(""),
     );
 
-  // The saved choice; which of the four buttons of each kind is pressed (the Humminbird
-  // XM 9 20 with the XM 9 HW has four frequencies of each kind).
+  // The saved choice; which of the buttons of each kind is pressed (the Humminbird XM 9 20 with
+  // the XM 9 HW has four frequencies of 2D and six of each of the others: the 455 and 800 kHz
+  // of both transducers are listed, one row for each).
   it.each<[string, string[]]>([
-    ['{"f2d":"0","fds":"0","ssf":"0"}', ["1000", "1000", "1000"]],
-    ['{"f2d":"1","fds":"2","ssf":"3"}', ["0100", "0010", "0001"]],
+    ['{"f2d":"0","fds":"0","ssf":"0"}', ["1000", "100000", "100000"]],
+    ['{"f2d":"1","fds":"2","ssf":"3"}', ["0100", "001000", "000100"]],
+    // The sixth button is the last of the second transducer.
+    ['{"f2d":"3","fds":"5","ssf":"4"}', ["0001", "000001", "000010"]],
     // A number is pressed as its text is.
-    ['{"f2d":1,"fds":2,"ssf":0}', ["0100", "0010", "1000"]],
+    ['{"f2d":1,"fds":2,"ssf":0}', ["0100", "001000", "100000"]],
     // No button for a choice the transducer has no frequency for, and none for another spelling of a number.
-    ['{"f2d":"4","fds":"9","ssf":"-1"}', ["0000", "0000", "0000"]],
-    ['{"f2d":"01","fds":"1.0","ssf":" 1"}', ["0000", "0000", "0000"]],
-    ['{"f2d":"","fds":null,"ssf":true}', ["0000", "0000", "0000"]],
-    ["{}", ["0000", "0000", "0000"]],
-    ['{"f2d":1.5,"fds":"1e0","ssf":[2]}', ["0000", "0000", "0010"]],
+    ['{"f2d":"4","fds":"6","ssf":"-1"}', ["0000", "000000", "000000"]],
+    ['{"f2d":"01","fds":"1.0","ssf":" 1"}', ["0000", "000000", "000000"]],
+    ['{"f2d":"","fds":null,"ssf":true}', ["0000", "000000", "000000"]],
+    ["{}", ["0000", "000000", "000000"]],
+    ['{"f2d":1.5,"fds":"1e0","ssf":[2]}', ["0000", "000000", "001000"]],
   ])("saved %s presses %j", (ui, expected) => {
     expect(pressed(ui)).toEqual(expected);
   });
@@ -703,7 +770,28 @@ function scenarioOf(name: string): RecordedScenario {
     .map((section) => `${name}/light/${section}.json`)
     .find((path) => existsSync(`${RECORDED}/${path}`));
   if (own === undefined) throw new Error(`${name}: no file of its own to read the scenario from`);
-  return read<RecordedFile>(own).scenario;
+  return plainFields(read<RecordedFile>(own).scenario);
+}
+
+/**
+ * The texts that the earlier page read as numbers and this page does not
+ * (decision of 2026-12-02: a field takes plain decimals only), with the plain
+ * decimal of the same number. The recording `dep-exponent` typed two of them,
+ * the depth `1e1` and the speed `0x2`. A check against the recording reads them
+ * as the plain decimals, which is the page the recording shows; what the page
+ * does with the typed texts is pinned in the rows of `settings.test.ts`.
+ */
+const PLAIN_OF_RECORDED: Readonly<Record<string, string>> = { "1e1": "10", "0x2": "2" };
+
+/** A recorded scenario with the texts of `PLAIN_OF_RECORDED` written as their plain decimals. */
+function plainFields<T extends { fields: Record<string, string | boolean> }>(scenario: T): T {
+  const fields = Object.fromEntries(
+    Object.entries(scenario.fields).map(([id, value]) => [
+      id,
+      typeof value === "string" ? (PLAIN_OF_RECORDED[value] ?? value) : value,
+    ]),
+  );
+  return { ...scenario, fields };
 }
 
 /** The section of the page each element of KEYS is recorded in. */
@@ -744,8 +832,11 @@ describe("against the recorded page", () => {
     const scenario = scenarioOf(name);
     const { fields } = scenario;
     const view: SectionView = {
-      ...contextOf(fields, scenario.locale),
-      ...segmentsView(combined(String(fields["img-p"]), String(fields["img-s"])), scenario.ui),
+      ...contextOf(fields, scenario.locale, true),
+      ...segmentsView(
+        earlierCombination(String(fields["img-p"]), String(fields["img-s"])),
+        scenario.ui,
+      ),
     };
 
     it("writes the keys of KEYS", () => {

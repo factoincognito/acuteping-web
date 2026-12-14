@@ -40,14 +40,38 @@ import {
 } from "./beams";
 import { behindView } from "./behind";
 import { chipDefaults, chipGroups, drawnLegend } from "./chips";
+import {
+  connectionStateOf,
+  frameWithinLimit,
+  nextDelayMs,
+  type Phase,
+  parseAddress,
+  raiseFloors,
+  SILENCE_MS,
+  streamUrl,
+  subscribeMessage,
+} from "./connection";
 import { contextView, segmentsView } from "./context";
 import { CANVAS_2D, CANVAS_DS, coverageView, paintScreen2d, paintScreenDs } from "./coverage";
 import { dataRowAt, dataRows, dataView, dialogTop, disputeView } from "./datacards";
+import {
+  DATA_POINTS,
+  forgetAge,
+  type ProviderRow,
+  rawCopy,
+  resolve,
+  SETTINGS_SOURCE,
+  SOURCE_FIELD,
+  sourceOf,
+  take,
+} from "./datapoints";
 import { createFormatter } from "./format";
 import { figureHelpView, hasHelp, settingHelpView } from "./help";
+import { type HistoryEntry, whatOpens } from "./history.cjs";
 import { FIRST_TAB, nextTab, setupLine, tabOf } from "./labtabs";
 import { lightShadowView } from "./lightshadow";
 import { mythView } from "./myth";
+import { ownEntry } from "./own";
 import {
   isLongProse,
   type Mode,
@@ -58,6 +82,15 @@ import {
   withoutPin,
   withPin,
 } from "./quickboat";
+import { connectionText, readout, readoutPatches } from "./readout";
+import {
+  messagesBetween,
+  REPLAY_ID,
+  REPLAY_MARKER,
+  REPLAY_PROVIDER,
+  scriptById,
+  scripts,
+} from "./replay";
 import {
   checkSettings,
   equipment,
@@ -78,6 +111,7 @@ import {
   sideScanView,
   workedExample,
 } from "./sidescan";
+import { SIGNALK_PROVIDER } from "./signalk";
 import { loadState, restoreField, saveState } from "./state";
 import {
   alignOf,
@@ -95,12 +129,17 @@ import {
 } from "./transducers";
 import type {
   Beam,
+  Bindings,
+  DataPointId,
   DataRow,
   Equipment,
+  Floors,
   Formatter,
+  HeldMap,
   Names,
   Preset,
   RawFields,
+  Resolved,
   SavedField,
   Scene3d,
   Scene3dState,
@@ -135,6 +174,8 @@ interface ViewInput {
   readonly scene3d: Scene3dState;
   readonly theme: Theme;
   readonly fmt: Formatter;
+  /** How each data point is read now: only the state, never a value or an old reading (docs/SPEC.md 3.2). */
+  readonly sources: Readonly<Record<DataPointId, Resolved["state"]>>;
 }
 
 /** The fields of the sections that hold a number, and those that hold a choice (docs/SPEC.md 2.1). */
@@ -146,6 +187,7 @@ const LOCAL_NUMBERS = [
   "lsfx",
   "lsfh",
   "rbw",
+  "rtp",
   "rof",
   "ro",
   "rrod",
@@ -314,10 +356,33 @@ function save(): void {
   saveState(storage, state, savedFields());
 }
 
+/** The lists that choose a transducer: the first, the second and the live sonar. */
+const TRANSDUCER_LISTS: readonly string[] = ["img-p", "img-s", "live-p"];
+
+/** The lists that choose where a data point comes from (docs/design/live-data-providers.md 3.6). */
+const SOURCE_LISTS: readonly string[] = Object.values(SOURCE_FIELD);
+
+/** The lists with fixed options: how many live sonar transducers, and how the narrower side fans are aimed. */
+const FIXED_LISTS: readonly string[] = ["at-n", "ssalign"];
+
 function restore(): void {
   each("[data-save]", (el) => {
     if (!isField(el)) return;
-    const saved = restoreField(state.v, el.id, el.type === "checkbox");
+    // The lists of transducers and of sources take only a saved text that is one of their options at this moment
+    // (a second transducer of another brand is never taken, and a source that no provider has leaves "Typed here"),
+    // and so do the lists with fixed options (a saved text that is none of them leaves the list at what the page built);
+    // the other lists have their own rules for a saved text that is no option.
+    const options =
+      el instanceof HTMLSelectElement &&
+      (TRANSDUCER_LISTS.includes(el.id) ||
+        SOURCE_LISTS.includes(el.id) ||
+        FIXED_LISTS.includes(el.id) ||
+        (__REPLAY__ && el.id === "replay-script"))
+        ? Array.from(el.options, (o) => o.value)
+        : undefined;
+    // The address opens a connection, so only a saved text is taken for it: no list, number or other value turned into one.
+    if (__SIGNALK__ && el.id === ADDRESS_FIELD && typeof state.v[el.id] !== "string") return;
+    const saved = restoreField(state.v, el.id, el.type === "checkbox", options);
     if (!saved) return;
     if ("checked" in saved) {
       if (el instanceof HTMLInputElement) el.checked = saved.checked;
@@ -351,11 +416,8 @@ function setNames(): void {
   apply(namesView(names));
 }
 
-/** The "?" buttons exist only once the page has its help pictures: not yet while the angles are first written. */
-let helpReady = false;
-
+/** Gives the label of each setting that has a help picture its "?" button, once. */
 function addQM(): void {
-  if (!helpReady) return;
   each("label[for]", (label) => {
     const id = label.getAttribute("for") ?? "";
     if (!hasHelp(id) || label.querySelector(".qm")) return;
@@ -390,6 +452,9 @@ function buildLive(): void {
 // The units
 // ---------------------------------------------------------------------------
 
+/** The fields whose steppers may go below 0: positions counted from the centreline of the boat, the scanned side positive. */
+const SIGNED_FIELDS: ReadonlySet<string> = new Set(["rtp", "rof"]);
+
 /** The fields that hold a length. The model reads them in metres; the page shows them in the chosen system. */
 const LENGTH_FIELDS: ReadonlySet<string> = new Set([
   "dep",
@@ -412,6 +477,7 @@ const LENGTH_FIELDS: ReadonlySet<string> = new Set([
   "fy",
   "sr",
   "rbw",
+  "rtp",
   "rof",
   "rrod",
 ]);
@@ -454,17 +520,56 @@ function modelText(id: string, text: string): string {
   return Number.isFinite(metres) ? String(metres) : text;
 }
 
-/** The fields of the page by id, as Settings reads them. */
-function rawFields(): RawFields {
-  return Object.fromEntries(
+// ---------------------------------------------------------------------------
+// The data points that a provider can supply (docs/design/live-data-providers.md 3.2, 3.6 to 3.11)
+// ---------------------------------------------------------------------------
+
+/** Every provider the Source choice offers: Signal K in a build that has it, and the replay in a build that has it (`src/features.cjs`). */
+const providerRows = (): readonly ProviderRow[] => [
+  ...(__SIGNALK__ ? [SIGNALK_PROVIDER] : []),
+  ...(__REPLAY__ ? [REPLAY_PROVIDER] : []),
+];
+
+/** The latest accepted reading of each data point, with the provider it came from. */
+let held: HeldMap = {};
+
+/** The ids of the providers connected now: a real provider's id is in it only while its socket is open (3.7); the replay's while its timer runs. */
+const connectedIds = new Set<string>();
+
+/** Where each data point comes from now; an empty, unknown or unregistered source reads as `settings` (3.6). */
+function bindingsNow(): Bindings {
+  const rows = providerRows();
+  return {
+    depth: sourceOf(textOf(SOURCE_FIELD.depth), "depth", rows),
+    sog: sourceOf(textOf(SOURCE_FIELD.sog), "sog", rows),
+  };
+}
+
+/** How each data point reads now. Taken at the start of a redraw, at each tick and at each reading, so one redraw reads one state. */
+let resolved: Readonly<Record<DataPointId, Resolved>> = {
+  depth: { state: "settings" },
+  sog: { state: "settings" },
+};
+
+function refreshResolved(): void {
+  resolved = resolve(bindingsNow(), held, connectedIds, performance.now());
+}
+
+/** The fields of the page by id, as Settings reads them. `typed` leaves out what a provider supplies (3.8). */
+function rawFields(typed = false): RawFields {
+  const raw: RawFields = Object.fromEntries(
     savedFields().map((field) => [
       field.id,
       typeof field.value === "string" ? modelText(field.id, field.value) : field.value,
     ]),
   );
+  return typed ? raw : rawCopy(raw, resolved, textOf("sogu") ?? "kn");
 }
 
 const settingsNow = (): Settings => parseSettings(rawFields(), preset());
+
+/** Settings as the typed fields give them, whatever a provider supplies: the unit switch converts these (3.8). */
+const typedSettingsNow = (): Settings => parseSettings(rawFields(true), preset());
 
 const equipmentNow = (): Equipment => equipment(rawFields(), livePreset(choiceOf("live-p")));
 
@@ -489,6 +594,7 @@ function viewInput(): ViewInput {
     scene3d: view3d,
     theme,
     fmt,
+    sources: { depth: resolved.depth.state, sog: resolved.sog.state },
   };
 }
 
@@ -520,6 +626,12 @@ const HERO_MIRRORS: readonly (readonly [string, string])[] = [
   ["hero-err", "err-svg"],
 ];
 
+/** The two boxes of the hero card, each with the field of Settings or of Reading it shows. */
+const HERO_BOXES = [
+  ["hero-dep", "dep"],
+  ["hero-ssr", "ssR"],
+] as const;
+
 /**
  * The hero card is a projection of the section: its readouts and pictures are
  * what the section's own are, and its two boxes are two more views of the
@@ -542,10 +654,7 @@ function mirrorHero(): void {
   const heroCompare = $("hero-compare");
   const compare = $("compare");
   if (heroCompare && compare) heroCompare.hidden = compare.hidden;
-  for (const [box, field] of [
-    ["hero-dep", "dep"],
-    ["hero-ssr", "ssR"],
-  ] as const) {
+  for (const [box, field] of HERO_BOXES) {
     const to = $(box);
     const from = $(field);
     if (isField(to) && isField(from) && document.activeElement !== to) to.value = from.value;
@@ -593,26 +702,32 @@ let beamTimer: number | undefined;
 function renderAT(input: ViewInput): void {
   const view = activeTargetView(input);
   apply(view);
-  // A section that a setting stops leaves the wait of an earlier drawing alone:
-  // its beams are still drawn, from the settings of that drawing.
-  if (view["at-serr"]?.text) return;
+  // The painters and the beams know what a setting that stops the section means for them: they
+  // clear their canvas while a check of Settings stops the section (the depth, or the range,
+  // transducer depth, angles or mount angles of the live sonar).
   paintForward(surface(CANVAS_FORWARD), input);
   paintDown(surface(CANVAS_DOWN), input);
   paintFlat(surface(CANVAS_FLAT), input);
   paintWide(surface(CANVAS_WIDE), input);
-  window.clearTimeout(beamTimer);
-  beamTimer = window.setTimeout(() => {
+  const drawBeams = (): void => {
     for (const mode of beamModes(input.eq)) {
       const canvas = surface(BEAM_CANVAS[mode]);
       const width = canvas.width;
       paintBeam(mode, canvas, { settings: input.settings, eq: input.eq, theme, fmt });
       apply(beamView(mode, width, { settings: input.settings, eq: input.eq, fmt }));
     }
-  }, BEAM_DELAY_MS);
+  };
+  window.clearTimeout(beamTimer);
+  // A section that a setting stops draws no beams, not even those of an earlier drawing
+  // whose wait has not ended; the beams are cleared at once, not after the wait.
+  if (view["at-serr"]?.text) {
+    drawBeams();
+    return;
+  }
+  beamTimer = window.setTimeout(drawBeams, BEAM_DELAY_MS);
 }
 
 function render3D(): void {
-  if (!scene) return;
   paintScene(surface(CANVAS_3D), scene, { scene3d: view3d, theme, fmt });
 }
 
@@ -631,16 +746,25 @@ function writeLegend(input: ViewInput): void {
   });
   each("[data-drawn]", (el) => {
     const choice = el.closest("details.sub")?.querySelector<HTMLElement>("[data-inlsel]");
-    const open = choice ? !choice.hidden : null;
-    el.innerHTML = `${legend.html}<button type="button" class="linkbtn" data-tosel aria-expanded="${open}">${open ? "Done" : "Change"}</button>`;
+    // A button states whether it has opened the choice only where there is a choice to open.
+    const open = choice ? !choice.hidden : false;
+    const expanded = choice ? ` aria-expanded="${open}"` : "";
+    el.innerHTML = `${legend.html}<button type="button" class="linkbtn" data-tosel${expanded}>${open ? "Done" : "Change"}</button>`;
   });
 }
 
 function renderCmp(input: ViewInput): void {
   // The message alone, which no beam can keep from being worked out.
-  const message = compareView({ ...input, ui: { behind: {} } })["cmp-serr"];
+  const stopped = compareView({ ...input, ui: { behind: {} } });
+  const message = stopped["cmp-serr"];
+  if (message?.text) {
+    // A setting stops the section: the message, with the three views emptied and no 3D scene.
+    apply(stopped);
+    scene = null;
+    render3D();
+    return;
+  }
   if (message) apply({ "cmp-serr": message });
-  if (message?.text) return;
   // One view at a time, as the earlier page writes them: a view that throws
   // leaves those before it written.
   writeLegend(input);
@@ -665,7 +789,12 @@ function renderLS(input: ViewInput): void {
 
 let queued = false;
 
-function schedule(): void {
+/** Whether a redraw that is queued also saves the page's state: any cause that is a field's change makes it so (3.11). */
+let queuedSave = false;
+
+/** Draws the page once in the next frame. A redraw that a reading or the tick caused passes `save: false`. */
+function schedule({ save: saves = true }: { save?: boolean } = {}): void {
+  if (saves) queuedSave = true;
   if (queued) return;
   queued = true;
   const frame =
@@ -675,7 +804,9 @@ function schedule(): void {
     });
   frame(() => {
     queued = false;
-    renderAll();
+    const saves = queuedSave;
+    queuedSave = false;
+    renderAll({ save: saves });
   });
 }
 
@@ -777,12 +908,58 @@ function showNotice(): void {
   notice.appendChild(link);
 }
 
+/**
+ * The text a box shows when its value is the one the page gives it: the angle
+ * of the selected transducer's preset (`data-def`), or the value of the markup,
+ * written in the unit shown (a length in the system of the page, the speed in
+ * the unit chosen), as a switch of unit writes it.
+ */
+function defaultText(field: HTMLInputElement): string {
+  const preset = field.getAttribute("data-def");
+  if (preset !== null) return preset;
+  const text = field.defaultValue;
+  if (field.id === "sog") {
+    const sogu = $("sogu");
+    if (!(sogu instanceof HTMLSelectElement)) return text;
+    const first = Array.from(sogu.options).find((o) => o.defaultSelected)?.value ?? sogu.value;
+    return speedText(metresASecond(num(text), first), sogu.value);
+  }
+  if (system === "metric" || !LENGTH_FIELDS.has(field.id) || !Number.isFinite(num(text))) {
+    return text;
+  }
+  return fieldText(roundShown(system, toShown(system, num(text))), 1);
+}
+
+/**
+ * Marks the box of every field of text whose value is not the one the page gives it
+ * (`changed`), and the two boxes of the hero card as the fields they show.
+ */
+function markChanged(): void {
+  each("input[type=text][data-save]", (field) => {
+    if (!(field instanceof HTMLInputElement)) return;
+    field
+      .closest(".box, .ain")
+      ?.classList.toggle("changed", num(field.value) !== num(defaultText(field)));
+  });
+  // A box of the hero card holds no value of its own: it is marked as the field it shows is.
+  for (const [box, field] of HERO_BOXES) {
+    const changed = $(field)?.closest(".box, .ain")?.classList.contains("changed") ?? false;
+    $(box)?.closest(".box, .ain")?.classList.toggle("changed", changed);
+  }
+}
+
 /** The card a click was in and where it stood, so that the page can be scrolled back to it. */
 let anchor: { el: Element; top: number } | null = null;
 
-function renderAll(): void {
+/**
+ * Draws the page from its fields. `save: false` leaves the saved state as it is: a redraw caused by a
+ * reading or by the tick of the readout is no change of a field (docs/design/live-data-providers.md 3.11).
+ */
+function renderAll({ save: saves = true }: { save?: boolean } = {}): void {
+  refreshResolved();
   const input = viewInput();
-  apply(settingsView(checkSettings(input.settings, input.eq, fmt.unit)));
+  apply(settingsView(checkSettings(input.settings, input.eq, fmt.unit, input.sources)));
+  drawReadouts();
   each("[data-src]", (line) => {
     const field = $(line.getAttribute("data-src") ?? "");
     if (!field) return;
@@ -791,6 +968,7 @@ function renderAll(): void {
       isModified(isField(field) ? field.value : "", field.getAttribute("data-def")),
     );
   });
+  markChanged();
   applyEq(input.eq);
   apply(setupView(input));
   apply(contextView(input));
@@ -806,13 +984,435 @@ function renderAll(): void {
     if (Math.abs(dy) > 0.5) window.scrollBy(0, dy);
     anchor = null;
   }
-  save();
+  if (saves) save();
+}
+
+// ---------------------------------------------------------------------------
+// The readouts, the tick and the test hook of the providers
+// ---------------------------------------------------------------------------
+
+/** The elements that show each data point's readout: the field of Settings, and the Quick Boat card's own for the depth. */
+const READOUT_PREFIXES: Readonly<Record<DataPointId, readonly string[]>> = {
+  depth: ["dep", "hero-dep"],
+  sog: ["sog"],
+};
+
+/** Writes the readout of each data point: the box of a provider-sourced field, none for a typed one. */
+function drawReadouts(): void {
+  const bound = bindingsNow();
+  for (const id of DATA_POINTS) {
+    const row = providerRows().find((r) => r.id === bound[id]);
+    const box = readout({
+      id,
+      resolved: resolved[id],
+      label: row?.label ?? "",
+      connected: connectedIds.has(bound[id]),
+      sogu: textOf("sogu") ?? "kn",
+      fmt,
+    });
+    for (const prefix of READOUT_PREFIXES[id]) apply(readoutPatches(prefix, box));
+  }
+  if (__SIGNALK__) drawConnection();
+}
+
+/** Whether the sections must be drawn again: a data point changed between live and no data, or its live value changed (3.11). */
+function changedSince(before: Readonly<Record<DataPointId, Resolved>>): boolean {
+  return DATA_POINTS.some((id) => {
+    const was = before[id];
+    const now = resolved[id];
+    if (was.state !== now.state) return true;
+    return was.state === "live" && now.state === "live" && was.value !== now.value;
+  });
+}
+
+/** Takes the state again and draws what changed: the sections when `changedSince` says so, else only the readouts. */
+function onProviderChange(): void {
+  syncReplay();
+  const before = resolved;
+  refreshResolved();
+  if (changedSince(before)) schedule({ save: false });
+  // The readouts and the state of the connection are drawn at once also when the sections are drawn in the next frame.
+  drawReadouts();
+}
+
+/** The one-second tick of the readouts (3.9): the age counts up, and a reading that passed its limit turns to no data. */
+window.setInterval(onProviderChange, 1000);
+
+// ---------------------------------------------------------------------------
+// The connection to a Signal K server (docs/design/live-data-providers.md 3.4, 3.5, 3.7, 3.10, 3.12).
+// A build that has no Signal K feature (`__SIGNALK__` is false, `src/features.cjs`) makes no call into
+// this part, and it is not in the page.
+// ---------------------------------------------------------------------------
+
+/** The provider the connection serves, and the field that holds the address of its server. */
+const LIVE_PROVIDER = SIGNALK_PROVIDER;
+const ADDRESS_FIELD = "sk-addr";
+
+/** The address as the visitor committed it (a `change` of the field, or what was saved), as entered. Typing alone changes nothing (3.12). */
+let committed = "";
+
+/** The current socket and where its life stands; the events of any other socket are ignored (3.7). */
+let socket: WebSocket | undefined;
+let phase: Phase = "idle";
+
+/** The address the connection, or the attempt that is waiting, is for. */
+let liveFor: string | undefined;
+
+/** The timer of the next attempt, the attempts since the last accepted reading, and when the next one is due (`performance.now()`). */
+let retryTimer: number | undefined;
+let attempts = 0;
+let retryAt = 0;
+
+/** The timer of the silence of the open socket: set when it opens and again at every message (3.7). */
+let silenceTimer: number | undefined;
+
+/**
+ * The own vessel's context of this connection: the provider's default until a hello message has named another (3.5).
+ * `openLive` sets the default before each connection; the first value is never read, and it names nothing of the
+ * provider, so that a build with no Signal K feature drops the provider module.
+ */
+let selfContext = "";
+
+/** The floor of each data point on this connection: a reading counts only if its timestamp is newer (3.2). Starts empty; a hello message sets it. */
+let floors: Floors = {};
+
+/** The data points whose source is the provider. */
+const liveBound = (): DataPointId[] =>
+  DATA_POINTS.filter((id) => bindingsNow()[id] === LIVE_PROVIDER.id);
+
+/** The address to connect to now: a data point is bound to the provider and the committed address is one the page can use. */
+function wantedAddress(): string | undefined {
+  if (liveBound().length === 0) return undefined;
+  const parsed = parseAddress(committed);
+  return parsed.ok ? parsed.address : undefined;
+}
+
+/** Writes the state of the "Live data" group: the dot by the attribute `data-state`, and the text of the state. */
+function drawConnection(): void {
+  const parsed = parseAddress(committed);
+  const bound = liveBound();
+  const live = bound.some((id) => resolved[id].state === "live");
+  const state = connectionStateOf({ typed: committed, phase, live });
+  const now = performance.now();
+  const text = connectionText({
+    state,
+    message: parsed.ok ? undefined : parsed.message,
+    bound,
+    resolved,
+    held,
+    now,
+    nextInMs: retryTimer === undefined ? undefined : Math.max(0, retryAt - now),
+  });
+  const line = $("sk-line");
+  if (line && line.dataset.state !== state) line.dataset.state = state;
+  const el = $("sk-state");
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
+/** Closes and forgets the socket, ends its silence timer, and says the provider is not connected (3.7). The events of the old socket are ignored from here on. */
+function dropSocket(): void {
+  window.clearTimeout(silenceTimer);
+  silenceTimer = undefined;
+  const old = socket;
+  socket = undefined;
+  if (old) {
+    try {
+      old.close();
+    } catch {
+      // A socket that cannot be closed is dropped all the same.
+    }
+  }
+  connectedIds.delete(LIVE_PROVIDER.id);
+}
+
+/** Stops the connection: the timers are cancelled, the socket is closed and forgotten, and the provider is not connected (3.7). */
+function stopLive(): void {
+  window.clearTimeout(retryTimer);
+  retryTimer = undefined;
+  dropSocket();
+  phase = "idle";
+  attempts = 0;
+  liveFor = undefined;
+}
+
+/** Plans the next attempt after the delay of the back-off (3.7). */
+function planRetry(): void {
+  const delay = nextDelayMs(attempts);
+  attempts += 1;
+  retryAt = performance.now() + delay;
+  window.clearTimeout(retryTimer);
+  retryTimer = window.setTimeout(() => {
+    retryTimer = undefined;
+    syncLive();
+  }, delay);
+}
+
+/**
+ * Starts the count of the silence again for this socket (3.7): after `SILENCE_MS` with no message the socket
+ * is closed and a new one opens at once, with no delay of the back-off; if that one fails the back-off
+ * applies as for any close. A hidden page makes no attempt (3.10), and the next return to it opens one.
+ */
+function watchSilence(ws: WebSocket): void {
+  window.clearTimeout(silenceTimer);
+  silenceTimer = window.setTimeout(() => {
+    silenceTimer = undefined;
+    if (ws !== socket || document.visibilityState === "hidden") return;
+    dropSocket();
+    phase = "closed";
+    syncLive();
+    onProviderChange();
+  }, SILENCE_MS);
+}
+
+/** One received message: a hello sets the context and the floors, every reading newer than its floor goes to `take` and raises the floor, and an accepted one starts the back-off again. */
+function receive(data: unknown): void {
+  if (!frameWithinLimit(data)) return;
+  const text = data as string;
+  const context = LIVE_PROVIDER.contextOf(text);
+  if (context !== undefined) selfContext = context;
+  const helloAt = LIVE_PROVIDER.floorOf(text);
+  if (helloAt !== undefined) floors = raiseFloors(floors, LIVE_PROVIDER.provides, helloAt);
+  const before = held;
+  for (const [id, reading] of LIVE_PROVIDER.decode(text, performance.now(), selfContext, floors)) {
+    if (reading.stamp !== undefined) floors = raiseFloors(floors, [id], reading.stamp);
+    held = take(bindingsNow(), held, LIVE_PROVIDER.id, id, reading);
+  }
+  if (held !== before) attempts = 0;
+  onProviderChange();
+}
+
+/** Opens the socket to the address and subscribes once it is open. A failure to open is the refusal (3.4, 3.12). */
+function openLive(address: string): void {
+  liveFor = address;
+  phase = "connecting";
+  selfContext = LIVE_PROVIDER.defaultContext;
+  floors = {};
+  let ws: WebSocket;
+  try {
+    ws = new WebSocket(streamUrl(address));
+  } catch {
+    phase = "refused";
+    planRetry();
+    return;
+  }
+  socket = ws;
+  let opened = false;
+  ws.addEventListener("open", () => {
+    if (ws !== socket) return;
+    opened = true;
+    phase = "open";
+    connectedIds.add(LIVE_PROVIDER.id);
+    watchSilence(ws);
+    ws.send(subscribeMessage(LIVE_PROVIDER.defaultContext, LIVE_PROVIDER.paths));
+    onProviderChange();
+  });
+  ws.addEventListener("message", (ev) => {
+    if (ws !== socket) return;
+    watchSilence(ws);
+    receive(ev.data);
+  });
+  ws.addEventListener("close", () => {
+    if (ws !== socket) return;
+    window.clearTimeout(silenceTimer);
+    silenceTimer = undefined;
+    socket = undefined;
+    connectedIds.delete(LIVE_PROVIDER.id);
+    phase = opened ? "closed" : "refused";
+    planRetry();
+    onProviderChange();
+  });
+}
+
+/**
+ * Brings the connection in line with the page: stopped when no data point is bound to the provider or the
+ * address is none the page can use, restarted when the address changed, opened when it is wanted and
+ * nothing runs or waits. While the page is hidden no attempt is made (3.10).
+ */
+function syncLive(): void {
+  const want = wantedAddress();
+  if (want === undefined) {
+    if (liveFor !== undefined || socket !== undefined || retryTimer !== undefined) stopLive();
+  } else {
+    if (want !== liveFor) stopLive();
+    if (socket === undefined && retryTimer === undefined && document.visibilityState !== "hidden") {
+      openLive(want);
+    }
+  }
+  drawConnection();
+}
+
+/** Back from the background (3.10): the held readings stay with their age unknown, and the connection starts again. */
+function backToPage(): void {
+  if (document.visibilityState === "hidden" || liveBound().length === 0) return;
+  held = forgetAge(held);
+  stopLive();
+  syncLive();
+  onProviderChange();
+}
+
+if (__SIGNALK__) {
+  document.addEventListener("visibilitychange", backToPage);
+  // `pageshow` also fires on the first load; only a page restored from the back-forward cache has been away.
+  window.addEventListener("pageshow", (ev) => {
+    if (ev.persisted) backToPage();
+  });
+
+  /** A committed change of the address drops what the provider held, and the connection follows the new address (3.7, 3.12). */
+  $(ADDRESS_FIELD)?.addEventListener("change", () => {
+    committed = textOf(ADDRESS_FIELD) ?? "";
+    held = Object.fromEntries(
+      Object.entries(held).filter(([, h]) => h.providerId !== LIVE_PROVIDER.id),
+    ) as HeldMap;
+    syncLive();
+    onProviderChange();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// The replay provider (docs/design/live-data-providers.md section 8). A replay build only: in every
+// other build `__REPLAY__` is false, the branches below are dead, and the script of the replay is
+// not in the page. It opens no socket and makes no request.
+// ---------------------------------------------------------------------------
+
+/** How often the replay's timer reads the clock and plays the messages that are due, in milliseconds. The replay's own. */
+const REPLAY_TICK_MS = 50;
+
+/** The timer of the replay while it runs, and the clock readings of the script it plays. */
+let replayTimer: number | undefined;
+let replayStartedAt = 0;
+let replayLastMs = -1;
+
+/** Whether a data point is bound to the replay now. */
+const replayBound = (): boolean => DATA_POINTS.some((id) => bindingsNow()[id] === REPLAY_ID);
+
+/** Starts the script from its start: the first step, at time 0, is due at once. */
+function replayRewind(): void {
+  replayStartedAt = performance.now();
+  replayLastMs = -1;
+}
+
+/** One run of the timer: the messages due since the last run go the way a real provider's go (decode, take, resolve, redraw). */
+function replayRun(): void {
+  const now = performance.now();
+  const elapsed = now - replayStartedAt;
+  const script = scriptById(textOf("replay-script"));
+  for (const message of messagesBetween(script, replayLastMs, elapsed)) {
+    for (const [id, reading] of REPLAY_PROVIDER.decode(
+      message,
+      now,
+      REPLAY_PROVIDER.defaultContext,
+    )) {
+      held = take(bindingsNow(), held, REPLAY_ID, id, reading);
+    }
+  }
+  replayLastMs = elapsed;
+  onProviderChange();
+}
+
+/** Starts the timer when a data point is bound to the replay and stops it when none is; keeps the line beside the choice. */
+function syncReplay(): void {
+  if (!__REPLAY__) return;
+  const bound = replayBound();
+  if (bound && replayTimer === undefined) {
+    replayRewind();
+    connectedIds.add(REPLAY_ID);
+    replayTimer = window.setInterval(replayRun, REPLAY_TICK_MS);
+    replayRun();
+  } else if (!bound && replayTimer !== undefined) {
+    window.clearInterval(replayTimer);
+    replayTimer = undefined;
+    connectedIds.delete(REPLAY_ID);
+  }
+  const line = $("replay-state");
+  if (line)
+    line.textContent = bound ? `Replaying ${scriptById(textOf("replay-script")).label}` : "";
+}
+
+/** Makes the choice of script, in the field before the depth, and the line that says the replay runs. */
+function buildReplayField(): void {
+  const depthField = $("dep-srcline")?.parentElement;
+  if (!depthField) return;
+  const field = document.createElement("div");
+  field.className = "field";
+  field.id = "replay-field";
+  field.dataset.provider = REPLAY_MARKER;
+  const label = document.createElement("label");
+  label.htmlFor = "replay-script";
+  label.textContent = "Replay script";
+  const select = document.createElement("select");
+  select.id = "replay-script";
+  select.className = "sel";
+  select.dataset.save = "";
+  select.setAttribute("aria-label", "Replay script");
+  select.append(...scripts().map((script) => new Option(script.label, script.id)));
+  const state = document.createElement("p");
+  state.className = "hint";
+  state.id = "replay-state";
+  field.append(label, select, state);
+  depthField.before(field);
+  select.addEventListener("change", () => {
+    // A change of script drops what the replay held (3.7) and plays the new one from its start.
+    held = Object.fromEntries(
+      Object.entries(held).filter(([, h]) => h.providerId !== REPLAY_ID),
+    ) as HeldMap;
+    replayRewind();
+    onProviderChange();
+  });
+}
+
+if (__REPLAY__) {
+  buildReplayField();
+  // Back from the background: the held readings stay with their age unknown, and the script starts again (3.10, section 8 item 6).
+  const back = (): void => {
+    if (replayTimer === undefined || document.visibilityState === "hidden") return;
+    held = forgetAge(held);
+    replayRewind();
+    onProviderChange();
+  };
+  document.addEventListener("visibilitychange", back);
+  // `pageshow` also fires on the first load; only a page restored from the back-forward cache has been away.
+  window.addEventListener("pageshow", (ev) => {
+    if (ev.persisted) back();
+  });
+}
+
+/** Drops the held reading of one data point (3.7). */
+function dropHeld(id: DataPointId): void {
+  const { [id]: _dropped, ...rest } = held;
+  held = rest;
+}
+
+/** Fills each Source choice with "Typed here" and the providers that provide its data point, and shows it only when there is one. */
+function buildSources(): void {
+  for (const id of DATA_POINTS) {
+    const select = $(SOURCE_FIELD[id]);
+    if (!(select instanceof HTMLSelectElement)) continue;
+    const offered = providerRows().filter((row) => row.provides.includes(id));
+    const keep = select.value;
+    select.replaceChildren(
+      new Option("Typed here", SETTINGS_SOURCE),
+      ...offered.map((row) => new Option(row.label, row.id)),
+    );
+    select.value = offered.some((row) => row.id === keep) ? keep : SETTINGS_SOURCE;
+    const line = $(`${READOUT_PREFIXES[id][0]}-srcline`);
+    if (line) line.hidden = offered.length === 0;
+  }
+}
+
+for (const id of DATA_POINTS) {
+  // Any change of a data point's source, also back to what it was, drops its own held reading (3.7).
+  $(SOURCE_FIELD[id])?.addEventListener("change", () => {
+    dropHeld(id);
+    if (__SIGNALK__) syncLive();
+    onProviderChange();
+  });
 }
 
 // ---------------------------------------------------------------------------
 // The page as it loads
 // ---------------------------------------------------------------------------
 
+buildSources();
 apply(primaryView());
 fillSec();
 fillLive();
@@ -828,6 +1428,11 @@ readSavedSpeed();
 syncUnits();
 unsavedLengths();
 setNames();
+syncReplay();
+if (__SIGNALK__) {
+  committed = textOf(ADDRESS_FIELD) ?? "";
+  syncLive();
+}
 
 // The 3D view: the pointer turns it, the wheel and the buttons zoom it.
 (() => {
@@ -915,7 +1520,11 @@ function placeDlg(dialog: HTMLElement, near: Element): void {
 
 /** Opens a dialog next to the button that asked for it. */
 function showDialog(dialog: HTMLElement | null, near: Element): void {
-  if (dialog instanceof HTMLDialogElement && typeof dialog.showModal === "function") {
+  if (
+    typeof HTMLDialogElement !== "undefined" &&
+    dialog instanceof HTMLDialogElement &&
+    typeof dialog.showModal === "function"
+  ) {
     dialog.showModal();
     placeDlg(dialog, near);
   }
@@ -948,7 +1557,6 @@ document.addEventListener("click", (ev) => {
 });
 
 // The help pictures.
-helpReady = true;
 
 document.addEventListener(
   "click",
@@ -1047,9 +1655,10 @@ function fillChips(wrap: Element, beams: readonly Beam[]): void {
       button.setAttribute("aria-pressed", item.pressed ? "true" : "false");
       button.setAttribute("data-bid", item.id);
       button.addEventListener("click", () => {
-        ui.behind[item.id] = !ui.behind[item.id];
+        // read only an entry of its own: an id that is a name every object has is not pressed by the prototype
+        ui.behind[item.id] = !ownEntry(ui.behind, item.id);
         each(`.tog[data-bid="${item.id}"]`, (other) => {
-          other.setAttribute("aria-pressed", ui.behind[item.id] ? "true" : "false");
+          other.setAttribute("aria-pressed", ownEntry(ui.behind, item.id) ? "true" : "false");
         });
         schedule();
       });
@@ -1061,9 +1670,7 @@ function fillChips(wrap: Element, beams: readonly Beam[]): void {
 
 function buildChips(): void {
   const beams = beamsNow();
-  const defaults = chipDefaults(beams, ui.behind, ui.fp);
-  ui.behind = defaults.behind;
-  ui.fp = defaults.fp;
+  ui.behind = chipDefaults(beams, ui.behind);
   each("[data-chipwrap]", (wrap) => {
     if (wrap.offsetParent !== null || wrap.id === "allb-chips") fillChips(wrap, beams);
   });
@@ -1118,7 +1725,12 @@ each("details.sub", (card) => {
   if (!(card instanceof HTMLDetailsElement)) return;
   const key = card.getAttribute("data-sub") ?? "";
   if (!ui.sub) ui.sub = {};
+  const markupOpen = card.open;
   if (ui.sub[key] === false || card.hasAttribute("data-guard")) card.open = false;
+  // A card the markup has open is noted as it stands now, not when the browser's toggle event
+  // for it reaches this script: that event is sent as the markup is read, and a script that
+  // starts later never sees it. The note is the one the event writes.
+  if (markupOpen) ui.sub[key] = card.open;
   card.addEventListener("toggle", () => {
     ui.sub[key] = card.open;
     if (card.open) schedule();
@@ -1126,37 +1738,53 @@ each("details.sub", (card) => {
   });
 });
 
+/** The timer of the note each copy button shows, by button. */
+const copyNoteTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
+
 document.addEventListener("click", (ev) => {
   const button = hit(ev, "[data-copy]");
   if (!button) return;
   ev.preventDefault();
   const text = button.getAttribute("data-copy") ?? "";
-  const label = button.getAttribute("data-lab") || (button.textContent ?? "");
+  // The label is the one the button had before its first click, which may be none: an empty
+  // `data-lab` is a label, so a click while the button says "Copied" does not take that for it.
+  const label = button.hasAttribute("data-lab")
+    ? (button.getAttribute("data-lab") ?? "")
+    : (button.textContent ?? "");
   button.setAttribute("data-lab", label);
   const done = (ok: boolean): void => {
     if (ok) button.textContent = "Copied";
     else {
       button.textContent = label === "Copy address" ? "Select and copy the address" : "Copy failed";
     }
-    setTimeout(() => {
-      button.textContent = label;
-    }, COPY_NOTE_MS);
+    // A button has one note at a time: the timer of the earlier click is cleared, so it does not
+    // end the note of this one.
+    clearTimeout(copyNoteTimers.get(button));
+    copyNoteTimers.set(
+      button,
+      setTimeout(() => {
+        button.textContent = label;
+      }, COPY_NOTE_MS),
+    );
   };
   const fallback = (): void => {
+    const field = document.createElement("textarea");
+    let ok = false;
     try {
-      const field = document.createElement("textarea");
       field.value = text;
       field.setAttribute("readonly", "");
       field.style.position = "fixed";
       field.style.opacity = "0";
       must(button.parentNode, "parent of the copy button").appendChild(field);
       field.select();
-      const ok = document.execCommand("copy");
-      field.remove();
-      done(ok);
+      ok = document.execCommand("copy");
     } catch {
-      done(false);
+      ok = false;
+    } finally {
+      // The field is taken away whether or not the copy worked.
+      field.remove();
     }
+    done(ok);
   };
   if (navigator.clipboard?.writeText) {
     navigator.clipboard.writeText(text).then(() => done(true), fallback);
@@ -1176,7 +1804,11 @@ addQM();
     summary.addEventListener("click", (ev) => {
       if (card.open) return;
       ev.preventDefault();
-      if (dialog instanceof HTMLDialogElement && typeof dialog.showModal === "function") {
+      if (
+        typeof HTMLDialogElement !== "undefined" &&
+        dialog instanceof HTMLDialogElement &&
+        typeof dialog.showModal === "function"
+      ) {
         dialog.returnValue = "";
         dialog.onclose = () => {
           if (dialog.returnValue === "ok") card.open = true;
@@ -1322,7 +1954,7 @@ function setSystem(next: UnitSystem): void {
   const speedKept = written.get("sog");
   const speedMatches =
     speedKept !== undefined && speedKept.text === textOf("sog") && speedKept.unit === unitWas;
-  const speed = speedMatches ? speedKept.base : settingsNow().ms;
+  const speed = speedMatches ? speedKept.base : typedSettingsNow().ms;
   system = next;
   syncUnits();
   for (const [id, { metres, text: before, kept }] of lengths) {
@@ -1437,9 +2069,10 @@ each(".stepper button", (button) => {
       : metricStep;
     const field = must($(id), `field ${id}`);
     if (isField(field)) {
-      field.value = fmt
-        .num(Math.max(0, Math.round((current + step) * 10) / 10), 1)
-        .replace(/[.,]0$/, "");
+      // A signed field has no floor; `|| 0` keeps a rounded -0 from showing as "-0".
+      const floor = SIGNED_FIELDS.has(id) ? Number.NEGATIVE_INFINITY : 0;
+      const stepped = Math.max(floor, Math.round((current + step) * 10) / 10) || 0;
+      field.value = fmt.num(stepped, 1).replace(/[.,]0$/, "");
     }
     schedule();
   });
@@ -1457,6 +2090,16 @@ document.addEventListener("click", (ev) => {
   selectTab(FIRST_TAB);
   must($("sec-set"), "Settings").scrollIntoView({ behavior: "smooth", block: "start" });
 });
+if (__BEAM_HELP__) {
+  // A link in the page that takes the visitor to the tab of a section.
+  document.addEventListener("click", (ev) => {
+    const key = hit(ev, "[data-tab-link]")?.getAttribute("data-tab-link");
+    if (!key) return;
+    if (mode === "quick") setView("lab", pins);
+    selectTab(key);
+    $(`sec-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
 must($("ang-reset"), "reset button").addEventListener("click", () => {
   each("#ang-img [data-def], #ang-live [data-def]", (el) => {
     if (isField(el)) el.value = el.getAttribute("data-def") ?? "";
@@ -1750,3 +2393,83 @@ setupProse();
 place();
 
 renderAll();
+
+// ---------------------------------------------------------------------------
+// The version history (docs/SPEC.md 5.6)
+// ---------------------------------------------------------------------------
+
+/** The key under which the browser keeps the version it last showed the page for. */
+const SEEN_VERSION_KEY = "acuteping.seen-version";
+
+/**
+ * The link in the footer, the dialog behind it, and the opening of the dialog by itself once after an
+ * upgrade. Every line is set as text, never as HTML. A storage that fails is ignored: the page works,
+ * and the dialog opens at most again at the next load.
+ */
+function setupHistory(): void {
+  const dialog = $("hist-dlg");
+  const list = $("hist-list");
+  const heading = $("hist-title");
+  const more = $("hist-more");
+  const link = $("hist-open");
+  // The constant is written into the page where it is named, so it is named once.
+  const history: readonly HistoryEntry[] = __HISTORY__;
+  const newest = history[0];
+  if (!dialog || !list || !heading || !more || !link || newest === undefined) return;
+
+  const show = (entries: readonly HistoryEntry[], title: string): void => {
+    heading.textContent = title;
+    list.replaceChildren(
+      ...entries.map((entry) => {
+        const section = document.createElement("section");
+        section.className = "hist-entry";
+        const h = document.createElement("h3");
+        h.textContent = `Version ${entry.version} \u00b7 ${entry.date}`;
+        const items = document.createElement("ul");
+        for (const line of entry.lines) {
+          const li = document.createElement("li");
+          li.textContent = line;
+          items.append(li);
+        }
+        section.append(h, items);
+        return section;
+      }),
+    );
+  };
+
+  link.addEventListener("click", () => {
+    show(history, "Version history");
+    more.hidden = true;
+    showDialog(dialog, link);
+  });
+  more.addEventListener("click", () => {
+    show(history, "Version history");
+    more.hidden = true;
+    dialog.querySelector<HTMLElement>(".dlg-ok")?.focus();
+  });
+
+  let stored: string | null = null;
+  try {
+    stored = localStorage.getItem(SEEN_VERSION_KEY);
+  } catch {
+    stored = null;
+  }
+  const entries = whatOpens(stored, newest.version, history);
+  try {
+    localStorage.setItem(SEEN_VERSION_KEY, newest.version);
+  } catch {
+    // The version is not kept; the dialog may open again at the next load.
+  }
+  if (
+    entries.length > 0 &&
+    typeof HTMLDialogElement !== "undefined" &&
+    dialog instanceof HTMLDialogElement &&
+    typeof dialog.showModal === "function"
+  ) {
+    show(entries, "What's new");
+    more.hidden = false;
+    dialog.showModal();
+  }
+}
+
+setupHistory();

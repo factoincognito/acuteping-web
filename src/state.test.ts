@@ -7,8 +7,15 @@
  */
 import defaults from "../fixtures/legacy/defaults/light/page.json";
 import savedByPage from "../fixtures/legacy/saved-by-page/light/page.json";
-import { loadState, restoreField, STORAGE_KEY, saveState, UI_DEFAULTS } from "./state";
+import { CHOICES, loadState, restoreField, STORAGE_KEY, saveState, UI_DEFAULTS } from "./state";
 import type { SavedField, StateStorage } from "./types";
+
+// The project's TypeScript does not load the Node types (tsconfig `types`), so what this test
+// needs from Node is described here.
+declare const __dirname: string;
+const { readFileSync } = jest.requireActual<{
+  readFileSync(path: string, encoding: "utf8"): string;
+}>("node:fs");
 
 interface TestStorage extends StateStorage {
   readonly asked: string[];
@@ -35,12 +42,10 @@ function storageWith(value: string | null): TestStorage {
 const ERR_ON = '"errOn":{"1":true,"3":true,"5":true,"8":true,"10":true}';
 const BEHIND =
   '"behind":{"side0":true,"side1":false,"side2":false,"cone0":true,"cone1":true,"down0":true,"down1":true,"down2":true,"live":true,"livel":true}';
-const FP =
-  '"fp":{"cone0":true,"cone1":true,"down0":true,"down1":true,"down2":false,"live":false,"livel":false}';
 /** The three defaults of the views of the page, which come after the defaults of the earlier page. */
 const VIEW = '"mode":"quick","pins":"hero-ss","tab":"set"';
 /** The defaults after `open`: those of the earlier page in its order, then the three of the views. */
-const AFTER_OPEN = `"lsB":"rock","lsA":"low","ssMode":"bottom","ssf":"0","f2d":"0","fds":"0","db":"ss","relDepth":5,${ERR_ON},${BEHIND},${FP},${VIEW}`;
+const AFTER_OPEN = `"lsB":"rock","lsA":"low","ssMode":"bottom","ssf":"0","f2d":"0","fds":"0","db":"ss","relDepth":5,${ERR_ON},${BEHIND},${VIEW}`;
 const DEFAULT_STATE = `{"v":{},"ui":{"open":{"set":true},${AFTER_OPEN},"sub":{}}}`;
 
 describe("the storage key and the defaults", () => {
@@ -71,15 +76,6 @@ describe("the storage key and the defaults", () => {
         down2: true,
         live: true,
         livel: true,
-      },
-      fp: {
-        cone0: true,
-        cone1: true,
-        down0: true,
-        down1: true,
-        down2: false,
-        live: false,
-        livel: false,
       },
       mode: "quick",
       pins: "hero-ss",
@@ -141,7 +137,7 @@ describe("loadState: a saved state", () => {
     const saved =
       '{"v":{"dep":"12"},"ui":{"open":{"ls":true},"errOn":{"3":false},"relDepth":10,"behind":"x","lsB":null,"fp":{"cone0":false,"extra":true},"ssf":"2","sub":{"sim-h":false}}}';
     expect(JSON.stringify(loadState(storageWith(saved)))).toBe(
-      `{"v":{"dep":"12"},"ui":{"open":{"ls":true,"set":true},"errOn":{"1":true,"3":false,"5":true,"8":true,"10":true},"relDepth":10,${BEHIND},"lsB":null,"fp":{"cone0":false,"extra":true,"cone1":true,"down0":true,"down1":true,"down2":false,"live":false,"livel":false},"ssf":"2","sub":{"sim-h":false},"lsA":"low","ssMode":"bottom","f2d":"0","fds":"0","db":"ss",${VIEW}}}`,
+      `{"v":{"dep":"12"},"ui":{"open":{"ls":true,"set":true},"errOn":{"1":true,"3":false,"5":true,"8":true,"10":true},"relDepth":10,${BEHIND},"lsB":"rock","fp":{"cone0":false,"extra":true},"ssf":"2","sub":{"sim-h":false},"lsA":"low","ssMode":"bottom","f2d":"0","fds":"0","db":"ss",${VIEW}}}`,
     );
   });
 
@@ -166,18 +162,17 @@ describe("loadState: a saved state", () => {
     );
   });
 
-  it("replaces a saved `ui.sub` only when it is falsy, unlike the other defaults", () => {
-    expect(JSON.stringify(loadState(storageWith('{"v":{},"ui":{"sub":null}}')))).toBe(
-      `{"v":{},"ui":{"sub":{},"open":{"set":true},${AFTER_OPEN}}}`,
-    );
-    expect(JSON.stringify(loadState(storageWith('{"v":{},"ui":{"sub":"x"}}')))).toBe(
-      `{"v":{},"ui":{"sub":"x","open":{"set":true},${AFTER_OPEN}}}`,
-    );
+  it("replaces a saved `ui.sub` that is not an object of entries by an empty one", () => {
+    for (const bad of ["null", '"x"', "5", "0", "true", "false", "[]", '["a"]']) {
+      expect(JSON.stringify(loadState(storageWith(`{"v":{},"ui":{"sub":${bad}}}`)))).toBe(
+        `{"v":{},"ui":{"sub":{},"open":{"set":true},${AFTER_OPEN}}}`,
+      );
+    }
   });
 
-  it("still takes an array saved for a group inside `ui` as the earlier page does", () => {
+  it("replaces a saved group of `ui` that is an array by an empty one, then adds its defaults", () => {
     expect(JSON.stringify(loadState(storageWith('{"v":{},"ui":{"open":[1]}}')))).toBe(
-      `{"v":{},"ui":{"open":[1],${AFTER_OPEN},"sub":{}}}`,
+      `{"v":{},"ui":{"open":{"set":true},${AFTER_OPEN},"sub":{}}}`,
     );
   });
 
@@ -232,7 +227,7 @@ describe("loadState: a corrupted saved state starts from the defaults", () => {
   const SAVED_V = '{"dep":"12","eq-at":false}';
   const SAVED_UI = '{"open":{"set":false,"ss":true},"db":"vs"}';
   /** What `SAVED_UI` loads as: what is saved, then the defaults it lacks. */
-  const LOADED_UI = `{"open":{"set":false,"ss":true},"db":"vs","lsB":"rock","lsA":"low","ssMode":"bottom","ssf":"0","f2d":"0","fds":"0","relDepth":5,${ERR_ON},${BEHIND},${FP},${VIEW},"sub":{}}`;
+  const LOADED_UI = `{"open":{"set":false,"ss":true},"db":"vs","lsB":"rock","lsA":"low","ssMode":"bottom","ssf":"0","f2d":"0","fds":"0","relDepth":5,${ERR_ON},${BEHIND},${VIEW},"sub":{}}`;
   const DEFAULT_UI = `{"open":{"set":true},${AFTER_OPEN},"sub":{}}`;
 
   it("loads the valid state these tests damage as it is saved", () => {
@@ -295,6 +290,142 @@ describe("loadState: a corrupted saved state starts from the defaults", () => {
   });
 });
 
+// The Decision of 2026-12-02: a saved value that is not valid for its field is ignored and the
+// field shows its default; the rest of the saved state stays, nothing throws.
+// Covers the choices ssMode, db, lsB and lsA, and the groups sub and behind.
+describe("loadState: a saved choice that is not one of the page's own values", () => {
+  /** The key, its saved text, the values the page's buttons stand for, and its default. */
+  const CHOICE_FIELDS = [
+    ["lsB", "lsb", ["flat", "rock", "up", "down", "drop", "wave"], "rock"],
+    ["lsA", "lsa", ["low", "steep"], "low"],
+    ["ssMode", "ssmode", ["bottom", "susp"], "bottom"],
+    ["db", "dbt", ["ss", "vs"], "ss"],
+  ] as const;
+
+  it.each(CHOICE_FIELDS)(
+    "%s: the list is the one of the buttons in index.html",
+    (_key, id, values) => {
+      const html = readFileSync(`${__dirname}/../index.html`, "utf8");
+      const start = html.indexOf(`id="${id}"`);
+      const group = html.slice(start, html.indexOf("</div>", start));
+      const found = [...group.matchAll(/data-v="([^"]*)"/g)].map((m) => m[1]);
+      expect(found).toEqual(values);
+      expect(CHOICES[_key]).toEqual(values);
+    },
+  );
+
+  it.each(CHOICE_FIELDS)("%s: a saved value of the list is kept", (key, _id, values) => {
+    for (const value of values) {
+      const state = loadState(storageWith(`{"v":{},"ui":{"${key}":"${value}"}}`));
+      expect(state.ui[key]).toBe(value);
+    }
+  });
+
+  const INVALID = [
+    ["an unknown text", '"nope"'],
+    ["a value of the list in capitals", '"STEEP"'],
+    ["a value of the list with a space", '"rock "'],
+    ["an empty text", '""'],
+    ["null", "null"],
+    ["a number", "1"],
+    ["true", "true"],
+    ["an array", '["rock"]'],
+    ["an object", '{"rock":true}'],
+  ];
+
+  describe.each(CHOICE_FIELDS)("%s", (key, _id, _values, fallback) => {
+    it.each(INVALID)("shows the default for %s", (_name, bad) => {
+      const state = loadState(storageWith(`{"v":{},"ui":{"${key}":${bad}}}`));
+      expect(state.ui[key]).toBe(fallback);
+    });
+
+    it.each(INVALID)("keeps the valid neighbours when it is %s", (_name, bad) => {
+      const neighbours: Record<string, string> = {
+        lsB: "wave",
+        ssMode: "susp",
+        db: "vs",
+        lsA: "steep",
+      };
+      delete neighbours[key];
+      const saved = `{"v":{"dep":"12"},"ui":{"${key}":${bad},"relDepth":10,"open":{"ls":true},${JSON.stringify(neighbours).slice(1, -1)}}}`;
+      const state = loadState(storageWith(saved));
+      const loaded: Record<string, unknown> = { ...state.ui };
+      for (const [other, value] of Object.entries(neighbours)) {
+        expect([other, loaded[other]]).toEqual([other, value]);
+      }
+      expect(state.v).toEqual({ dep: "12" });
+      expect(state.ui.relDepth).toBe(10);
+      expect(state.ui.open).toEqual({ ls: true, set: true });
+    });
+  });
+
+  it("keeps the other three when one of the four is invalid", () => {
+    const state = loadState(
+      storageWith('{"v":{},"ui":{"lsB":"cliff","lsA":"steep","ssMode":"susp","db":"vs"}}'),
+    );
+    expect([state.ui.lsB, state.ui.lsA, state.ui.ssMode, state.ui.db]).toEqual([
+      "rock",
+      "steep",
+      "susp",
+      "vs",
+    ]);
+  });
+
+  it("changes nothing else of the saved text, not even the order of its keys", () => {
+    const state = loadState(storageWith('{"v":{},"ui":{"db":"x","tab":"ss","lsB":"up"}}'));
+    expect(Object.keys(state.ui).slice(0, 3)).toEqual(["db", "tab", "lsB"]);
+    expect([state.ui.db, state.ui.tab, state.ui.lsB]).toEqual(["ss", "ss", "up"]);
+  });
+});
+
+describe("loadState: a saved group of the view state that is not an object of entries", () => {
+  it.each([["behind", "side1", false]] as const)(
+    "shows the defaults of `%s` for an array, and keeps its valid neighbour",
+    (key, name, value) => {
+      for (const bad of ["[]", "[true,false]", '["side0"]', "null", "5", '"x"', "true"]) {
+        const state = loadState(storageWith(`{"v":{},"ui":{"${key}":${bad},"errOn":{"3":false}}}`));
+        expect(Array.isArray(state.ui[key])).toBe(false);
+        expect(state.ui[key]).toEqual(UI_DEFAULTS[key]);
+        expect(state.ui[key][name]).toBe(value);
+        expect(state.ui.errOn).toEqual({ ...UI_DEFAULTS.errOn, 3: false });
+      }
+    },
+  );
+
+  it("writes an array that was saved for `behind` back as an object of entries", () => {
+    const storage = storageWith('{"v":{},"ui":{"behind":[true]}}');
+    saveState(storage, loadState(storage), []);
+    const written = JSON.parse(storage.writes[0]?.[1] ?? "null");
+    expect(written.ui.behind).toEqual(UI_DEFAULTS.behind);
+  });
+
+  // The state `fp` (the beams of the footprints) was set for every beam and read by nothing, so it is gone:
+  // a state that an earlier visit saved with it loads as it is, nothing reads it and nothing repairs it.
+  it("has no default for `fp`, and adds none to a first visitor's state", () => {
+    expect("fp" in UI_DEFAULTS).toBe(false);
+    expect(Object.keys(loadState(storageWith(null)).ui)).not.toContain("fp");
+  });
+
+  it.each(['{"cone0":false,"extra":true}', "[false]", "[]", "null", "5", '"x"', "true"])(
+    "keeps a saved `fp` of %s as it was saved, and the rest as it would load without it",
+    (saved) => {
+      const without = loadState(storageWith('{"v":{"dep":"7"},"ui":{"errOn":{"3":false}}}'));
+      const withFp = loadState(
+        storageWith(`{"v":{"dep":"7"},"ui":{"fp":${saved},"errOn":{"3":false}}}`),
+      );
+      const { fp, ...rest } = withFp.ui as unknown as Record<string, unknown>;
+      expect(JSON.stringify(fp)).toBe(saved);
+      expect(rest).toEqual(without.ui);
+      expect(withFp.v).toEqual(without.v);
+    },
+  );
+
+  it("keeps a saved object of entries, a valid `behind`, as it is", () => {
+    const state = loadState(storageWith('{"v":{},"ui":{"behind":{"side0":false,"cone9":true}}}'));
+    expect(state.ui.behind).toEqual({ ...UI_DEFAULTS.behind, side0: false, cone9: true });
+  });
+});
+
 describe("restoreField: what a saved value writes to its field", () => {
   it.each([
     ["a saved text", { dep: "12.5" }, "dep", { value: "12.5" }],
@@ -317,19 +448,89 @@ describe("restoreField: what a saved value writes to its field", () => {
   it.each([
     ["false", { "eq-at": false }, false],
     ["true", { "eq-at": true }, true],
-    ["an empty text", { "eq-at": "" }, false],
-    ["the text false", { "eq-at": "false" }, true],
-    ["null", { "eq-at": null }, false],
   ])("ticks or unticks a tick box for a saved %s", (_name, v, checked) => {
     expect(restoreField(v, "eq-at", true)).toEqual({ checked });
+  });
+
+  // A tick box takes exactly `true` or `false`; any other saved value is ignored and the
+  // box stays as the page has it (the earlier page ticked it for every truthy value).
+  it.each([
+    ["the text false", "false"],
+    ["the text true", "true"],
+    ["an empty text", ""],
+    ["a text", "yes"],
+    ["null", null],
+    ["0", 0],
+    ["1", 1],
+    ["an array", [true]],
+    ["an object", { checked: true }],
+  ])("leaves a tick box as it is for a saved %s", (_name, saved) => {
+    expect(restoreField({ "eq-at": saved }, "eq-at", true)).toBeUndefined();
   });
 
   it("leaves a tick box as it is when nothing is saved for it", () => {
     expect(restoreField({}, "eq-at", true)).toBeUndefined();
   });
 
-  it("looks the id up with `in`, so a name every object has counts as saved (line 225)", () => {
-    expect(restoreField({}, "toString", true)).toEqual({ checked: true });
+  // A name that every object has is not saved by being inherited: only the entries of the saved
+  // object itself count, whatever kind of field asks.
+  describe.each(["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"])(
+    "the name %s, which nothing saved",
+    (name) => {
+      it("leaves a tick box as it is", () => {
+        expect(restoreField({}, name, true)).toBeUndefined();
+      });
+
+      it("leaves a text field or a select as it is", () => {
+        expect(restoreField({}, name, false)).toBeUndefined();
+      });
+
+      it("leaves a list as it is, whatever the options are", () => {
+        expect(restoreField({}, name, false, ["", name])).toBeUndefined();
+      });
+    },
+  );
+
+  it("still restores a field that has its own saved entry, whatever its name", () => {
+    expect(restoreField({ toString: "x" }, "toString", false)).toEqual({ value: "x" });
+    expect(restoreField({ constructor: true }, "constructor", true)).toEqual({ checked: true });
+  });
+
+  it("ignores an invalid tick box and keeps its valid neighbour", () => {
+    const v = { "eq-ss": "false", "eq-ds": false, "eq-2d": true };
+    expect([
+      restoreField(v, "eq-ss", true),
+      restoreField(v, "eq-ds", true),
+      restoreField(v, "eq-2d", true),
+    ]).toEqual([undefined, { checked: false }, { checked: true }]);
+  });
+
+  // A choice of a list (a select) takes exactly one of the list's own values.
+  const OPTIONS = ["lowrance", "hb_xm9hw"];
+
+  it("writes a saved value that is one of the options of a list", () => {
+    expect(restoreField({ "img-p": "hb_xm9hw" }, "img-p", false, OPTIONS)).toEqual({
+      value: "hb_xm9hw",
+    });
+  });
+
+  it.each([
+    ["a text that is no option", "nope"],
+    ["an option in capitals", "LOWRANCE"],
+    ["an option with a space", " lowrance"],
+    ["a number", 1],
+    ["true", true],
+    ["an array of an option", ["lowrance"]],
+    ["a name every object has", "toString"],
+  ])("leaves a list as it is for %s", (_name, saved) => {
+    expect(restoreField({ "img-p": saved }, "img-p", false, OPTIONS)).toBeUndefined();
+  });
+
+  it("leaves a list with no options as it is, and keeps its valid neighbour", () => {
+    const v = { "img-p": "nope", "live-p": "hb_xm9hw" };
+    expect(restoreField(v, "img-p", false, [])).toBeUndefined();
+    expect(restoreField(v, "img-p", false, OPTIONS)).toBeUndefined();
+    expect(restoreField(v, "live-p", false, OPTIONS)).toEqual({ value: "hb_xm9hw" });
   });
 
   it("gives every field of the state the earlier page saved the value the recording shows", () => {

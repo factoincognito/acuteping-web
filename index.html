@@ -79,6 +79,26 @@ details.sec[open] > summary::after { transform: rotate(-135deg); margin-top: 4px
 .stepper select { border: 0; background: transparent; color: var(--muted); font-family: var(--font-data); font-size: 0.95rem; padding-right: 0.5rem; }
 .stepper input:focus { outline: none; }
 .stepper .box:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+.srcline { display: flex; align-items: center; gap: 0.6rem; margin: 0 0 0.4rem; }
+.srcline label { color: var(--muted); font-size: 0.9rem; font-weight: 400; margin: 0; }
+.ro-value, .ro-note, .ro-old { font-family: var(--font-data); }
+.ro-value, .ro-note { display: none; }
+.stepper[data-sourced="1"] { grid-template-columns: minmax(0, 1fr); }
+.stepper[data-sourced="1"] button, .stepper[data-sourced="1"] input, .stepper[data-sourced="1"] .unit { display: none; }
+.stepper[data-sourced="1"] .box { justify-content: space-between; gap: 0.5rem; min-height: 48px; padding-inline: 0.8rem; border-inline: 0; cursor: default; }
+.stepper[data-sourced="1"] .ro-value { display: inline; font-size: 1.2rem; white-space: nowrap; }
+.stepper[data-sourced="1"] .ro-note { display: inline; flex: 1 1 0; min-width: 0; text-align: right; color: var(--muted); font-size: 0.78rem; }
+.stepper[data-ro="nodata"] .ro-value { color: var(--muted); }
+/* feature:signalk begin */
+.sk-line { display: flex; align-items: baseline; gap: 0.5rem; margin: 0; font-size: 0.85rem; overflow-wrap: anywhere; }
+.sk-dot { flex: none; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--muted); }
+.sk-line[data-state="connected"] .sk-dot { background: var(--water); }
+.sk-line[data-state="connecting"] .sk-dot, .sk-line[data-state="connected-no-data"] .sk-dot, .sk-line[data-state="closed"] .sk-dot { background: var(--accent); }
+.sk-line[data-state="refused"] .sk-dot, .sk-line[data-state="rejected"] .sk-dot { background: var(--bad); }
+/* feature:signalk end */
+.ro-old { margin: 0.3rem 0 0; color: var(--muted); font-size: 0.85rem; }
+.ro-old i { font-style: italic; }
+.old-tag { border: 1px solid var(--line); border-radius: 4px; padding: 0 0.3rem; font-size: 0.7rem; letter-spacing: 0.05em; }
 button:focus-visible, select:focus-visible, input[type=checkbox]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .err { margin: 0; font-size: 0.85rem; color: var(--bad); }
 .readout { display: grid; gap: 0.2rem; padding: 0.9rem 1rem; border-radius: 8px; background: var(--accent-soft); }
@@ -146,6 +166,8 @@ details.sub > .subb { display: grid; gap: 0.9rem; margin-top: 0.9rem; min-width:
 .copyb { min-height: 28px; padding: 2px 8px; margin-left: 2px; vertical-align: baseline; }
 .caution strong { display: block; margin-bottom: 0.25rem; }
 .dlg { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--fg); padding: 1.1rem 1.1rem 1rem; width: min(420px, calc(100vw - 32px)); box-sizing: border-box; }
+/* A browser that does not know the dialog element (Safari before 15.4, Firefox before 98) shows it like any unknown element, so a dialog that is not open is hidden here. */
+.dlg:not([open]) { display: none; }
 .dlg::backdrop { background: rgba(0, 0, 0, 0.45); }
 .dlg form { display: grid; gap: 0.7rem; margin: 0; }
 .dlg p { margin: 0; font-size: 0.92rem; line-height: 1.45; }
@@ -191,9 +213,9 @@ svg.fig { width: 100%; height: auto; display: block; }
 .setup { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.8rem; margin: 0 0 0.6rem; font-size: 0.9rem; }
 .setup b { font-weight: 600; }
 .setup .setup-t { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
-.tabs { position: relative; display: flex; flex-wrap: nowrap; gap: 2px; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; border-bottom: 1px solid var(--line); margin-bottom: 0.9rem; }
+.tabs { position: relative; display: flex; flex-wrap: nowrap; gap: 2px; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; box-shadow: inset 0 -1px 0 var(--line); margin-bottom: 0.9rem; }
 .tabs [role=tab] { flex: none; white-space: nowrap; font: inherit; font-size: 0.92rem; padding: 0.55rem 0.85rem; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); cursor: pointer; }
-.tabs [role=tab][aria-selected=true] { background: var(--surface); border-color: var(--line); color: var(--fg); font-weight: 600; margin-bottom: -1px; padding-bottom: calc(0.55rem + 1px); box-shadow: inset 0 3px 0 var(--accent); }
+.tabs [role=tab][aria-selected=true] { background: var(--surface); border-color: var(--line); color: var(--fg); font-weight: 600; box-shadow: inset 0 3px 0 var(--accent); }
 .tabs [role=tab]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #lab details.sec.off { display: none; }
 #lab details.sec > summary { cursor: default; grid-template-columns: minmax(0, 1fr); }
@@ -224,9 +246,19 @@ canvas.bv { width: 100%; height: auto; display: block; }
 .ain input { width: 100%; min-width: 0; border: 0; background: transparent; color: var(--fg); font-family: var(--font-data); font-size: 1rem; text-align: right; padding: 0.4rem 0.2rem 0.4rem 0.4rem; min-height: 40px; }
 .ain input:focus { outline: none; }
 .ain:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+/* A box whose value the visitor changed (not the preset's, or the page's own). */
+.stepper .box.changed, .ain.changed { background: #ffd9a3; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .stepper .box.changed, :root:not([data-theme="light"]) .ain.changed { background: #5b3b08; } }
+:root[data-theme="dark"] .stepper .box.changed, :root[data-theme="dark"] .ain.changed { background: #5b3b08; }
+:root:root .stepper[data-sourced="1"] .box.changed { background: var(--surface); }
 .ain span { font-family: var(--font-data); color: var(--muted); padding-right: 0.5rem; }
 .mathp { margin: 0; font-size: 0.9rem; }
 footer a { color: var(--accent); }
+footer .linklike { font: inherit; background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.hist-entry { display: grid; gap: 0.3rem; }
+.hist-entry h3 { margin: 0; font-size: 0.95rem; font-weight: 600; }
+.hist-entry ul { margin: 0; padding-left: 1.2rem; font-size: 0.9rem; line-height: 1.45; }
+#hist-list { display: grid; gap: 0.9rem; }
 footer { font-size: 0.8rem; color: var(--muted); display: grid; gap: 0.4rem; padding-inline: 0.25rem; margin-top: 0.5rem; }
 footer p, footer ul { margin: 0; max-width: 65ch; }
 footer ul { padding-left: 1.1rem; display: grid; gap: 0.2rem; }
@@ -241,7 +273,7 @@ footer b { color: var(--fg); font-weight: 500; }
 .star { flex: none; min-width: 44px; min-height: 44px; margin: -12px -6px -12px auto; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 1.35rem; line-height: 1; cursor: pointer; }
 .star[aria-pressed="true"] { color: var(--accent); }
 .star:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 8px; }
-details.sub > summary .lock + .star { margin-left: 0; }
+details.sub:not([open]) > summary .lock + .star { margin-left: 0; }
 .proseq { display: none; justify-self: start; margin-left: 0; }
 .qb .proseq { display: inline-block; }
 .qb p.hint[data-prose] { display: none; }
@@ -258,7 +290,7 @@ details.sub > summary .lock + .star { margin-left: 0; }
 <div class="wrap">
   <header>
     <h1>Sonar Geometry Calculator</h1>
-    <p>Side imaging, down imaging, 2D and live sonar geometry in one place. Pick your transducers, depth and beam angles once in Settings; every section uses them.</p>
+    <p>Side imaging, down imaging, 2D and live sonar geometry in one place. Quick Boat shows only the panels you pin, SideScan to start with; Full Lab has all the views, with a star on the panels to pin them to Quick Boat. Pick your transducers, depth and beam angles once in Settings, a Full Lab tab; every section uses them.</p>
     <div class="pagebtns">
       <div class="segn modesw" role="group" aria-label="View"><button type="button" data-mode="quick" aria-pressed="true">Quick Boat</button><button type="button" data-mode="lab" aria-pressed="false">Full Lab</button></div>
       <div class="segn unitsw" role="group" aria-label="Units"><button type="button" data-units="metric" aria-pressed="true">m · kn</button><button type="button" data-units="imperial" aria-pressed="false">ft · mph</button></div>
@@ -283,7 +315,7 @@ details.sub > summary .lock + .star { margin-left: 0; }
       <p class="dlg-h" id="ang-dlg-h">Open the beam angles?</p>
       <p>Only change these if you know what you are doing and why. Picking your transducers fills in the right figures; a wrong angle here quietly makes every distance, footprint and drawing on the page wrong, with nothing to tell you so.</p>
       <p>Change a figure only when you have a better source, such as a manufacturer's spec or your own measurement on the water. The live sonar mount angles are not in here; set those under Sonars on your boat.</p>
-      <p>Have verifiable figures that differ from the ones here? Please email them to <a href="mailto:sonar@sugo.se?subject=Beam%20angles" target="_blank" rel="noopener" class="mail">sonar@sugo.se</a> <button type="button" class="mini copyb" data-copy="sonar@sugo.se">Copy address</button>, with links to the sources.</p>
+      <p>Have verifiable figures that differ from the ones here? Please email them to <a href="mailto:dispute@acuteping.com?subject=Beam%20angles" target="_blank" rel="noopener" class="mail">dispute@acuteping.com</a> <button type="button" class="mini copyb" data-copy="dispute@acuteping.com">Copy address</button>, with links to the sources.</p>
       <div class="dlg-b"><button type="submit" class="btn" value="cancel" autofocus>Cancel</button><button type="submit" class="btn dlg-ok" value="ok">OK, open them</button></div>
     </form>
   </dialog>
@@ -298,8 +330,8 @@ details.sub > summary .lock + .star { margin-left: 0; }
         <div><dt>Confidence</dt><dd id="dsp-conf"></dd></div>
         <div><dt>Current source</dt><dd id="dsp-src"></dd></div>
       </dl>
-      <p>Have verifiable data that says otherwise, such as a manufacturer's specification or a documented measurement? Email it to <b>sonar@sugo.se</b> with links to the sources. Figures without a verifiable source can't be changed.</p>
-      <div class="dsp-acts"><a class="btn" id="dsp-mail" href="mailto:sonar@sugo.se" target="_blank" rel="noopener">Write email</a><button type="button" class="btn" data-copy="sonar@sugo.se">Copy address</button><button type="button" class="btn" id="dsp-copy" data-copy="">Copy details</button></div>
+      <p>Have verifiable data that says otherwise, such as a manufacturer's specification or a documented measurement? Email it to <b>dispute@acuteping.com</b> with links to the sources. Figures without a verifiable source can't be changed.</p>
+      <div class="dsp-acts"><a class="btn" id="dsp-mail" href="mailto:dispute@acuteping.com" target="_blank" rel="noopener">Write email</a><button type="button" class="btn" data-copy="dispute@acuteping.com">Copy address</button><button type="button" class="btn" id="dsp-copy" data-copy="">Copy details</button></div>
       <p class="hint" style="margin:0">If Write email does nothing here, copy the address and the details into an email yourself.</p>
       <div class="dlg-b"><button type="submit" class="btn dlg-ok" value="close" autofocus>Close</button></div>
     </form>
@@ -312,6 +344,14 @@ details.sub > summary .lock + .star { margin-left: 0; }
       <p>The Other presets are placeholders for transducers that aren't in the list, so there is no source to dispute; they are rated 1/5 for that reason.</p>
       <p>Put in your own transducer's figures instead: pick Other under Sonars on your boat in Settings, then enter the figures under Beam angles. They only change the calculator for you.</p>
       <div class="dlg-b"><button type="submit" class="btn dlg-ok" value="close" autofocus>OK</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="hist-dlg" class="dlg" aria-labelledby="hist-title">
+    <form method="dialog">
+      <p class="dlg-h" id="hist-title">Version history</p>
+      <div id="hist-list"></div>
+      <div class="dlg-b"><button type="button" class="btn" id="hist-more" hidden>Show full history</button><button type="submit" class="btn dlg-ok" value="close" autofocus>Close</button></div>
     </form>
   </dialog>
 
@@ -337,6 +377,9 @@ details.sub > summary .lock + .star { margin-left: 0; }
     <button type="button" role="tab" id="tab-cmp" data-tab="cmp" aria-controls="sec-cmp" aria-selected="false" tabindex="-1">All beams</button>
     <button type="button" role="tab" id="tab-db" data-tab="db" aria-controls="sec-db" aria-selected="false" tabindex="-1">Behind the boat</button>
     <button type="button" role="tab" id="tab-data" data-tab="data" aria-controls="sec-data" aria-selected="false" tabindex="-1">Data</button>
+    <!-- feature:beam-help begin -->
+    <button type="button" role="tab" id="tab-beam" data-tab="beam" aria-controls="sec-beam" aria-selected="false" tabindex="-1">Measure</button>
+    <!-- feature:beam-help end -->
     <button type="button" role="tab" id="tab-math" data-tab="math" aria-controls="sec-math" aria-selected="false" tabindex="-1">Math</button>
   </div>
   <!-- ============ SETTINGS ============ -->
@@ -355,7 +398,7 @@ details.sub > summary .lock + .star { margin-left: 0; }
         <div class="field" id="img-s-f">
           <label for="img-s">Second imaging transducer (optional, same brand)</label>
           <select id="img-s" class="sel" data-save></select>
-          <p class="hint">Adds the frequencies the second transducer has and the first doesn't, for example 800 kHz SideScan from a Recon nosecone. Live sonar choices are limited to the same brand.</p>
+          <p class="hint">Adds the frequencies of the second transducer, for example 800 kHz SideScan from a Recon nosecone. A frequency both have is listed once for each transducer, with its own angle and range. Live sonar choices are limited to the same brand.</p>
         </div>
         <div>
           <label class="chk"><input type="checkbox" id="eq-ss" data-save checked><span data-n="side">SideScan</span><small>Side imaging, from the imaging transducer</small></label>
@@ -397,16 +440,29 @@ details.sub > summary .lock + .star { margin-left: 0; }
         </div>
         <div class="field">
           <label for="dep">Depth under the transducer</label>
-          <div class="stepper"><button type="button" data-for="dep" data-step="-0.5" aria-label="Decrease depth">−</button><div class="box"><input id="dep" type="text" inputmode="decimal" autocomplete="off" value="10" data-save><span class="unit">m</span></div><button type="button" data-for="dep" data-step="0.5" aria-label="Increase depth">+</button></div>
+          <div class="srcline" id="dep-srcline" hidden><label for="depth-src">Source</label><select id="depth-src" class="sel" aria-label="Depth source" data-save><option value="settings" selected>Typed here</option></select></div>
+          <div class="stepper" id="dep-stepper" role="group" aria-label="Depth value" data-sourced="0"><button type="button" data-for="dep" data-step="-0.5" aria-label="Decrease depth">−</button><div class="box"><input id="dep" type="text" inputmode="decimal" autocomplete="off" value="10" data-save><span class="unit">m</span><span class="ro-value" id="dep-ro-value"></span><span class="ro-note" id="dep-ro-note"></span></div><button type="button" data-for="dep" data-step="0.5" aria-label="Increase depth">+</button></div>
+          <p class="ro-old" id="dep-ro-old" hidden>last <i id="dep-ro-old-value"></i><span id="dep-ro-old-age"></span> <b class="old-tag">OLD</b></p>
           <p class="hint">The bottom depth below the transducer face, used by every section. If your display's depth is offset to the surface or the keel, remove the offset first.</p>
           <p class="err" id="dep-err" hidden></p>
         </div>
         <div class="field">
           <label for="sog">Speed over ground (SOG)</label>
-          <div class="stepper"><button type="button" data-for="sog" data-step="-0.5" aria-label="Decrease speed">−</button><div class="box"><input id="sog" type="text" inputmode="decimal" autocomplete="off" value="2" data-save><select id="sogu" aria-label="Speed unit" data-save><option value="kmh">km/h</option><option value="kn" selected>kn</option><option value="mph" hidden disabled>mph</option></select></div><button type="button" data-for="sog" data-step="0.5" aria-label="Increase speed">+</button></div>
+          <div class="srcline" id="sog-srcline" hidden><label for="sog-src">Source</label><select id="sog-src" class="sel" aria-label="Speed source" data-save><option value="settings" selected>Typed here</option></select></div>
+          <div class="stepper" id="sog-stepper" role="group" aria-label="Speed value" data-sourced="0"><button type="button" data-for="sog" data-step="-0.5" aria-label="Decrease speed">−</button><div class="box"><input id="sog" type="text" inputmode="decimal" autocomplete="off" value="2" data-save><span class="ro-value" id="sog-ro-value"></span><span class="ro-note" id="sog-ro-note"></span><select id="sogu" aria-label="Speed unit" data-save><option value="kmh">km/h</option><option value="kn" selected>kn</option><option value="mph" hidden disabled>mph</option></select></div><button type="button" data-for="sog" data-step="0.5" aria-label="Increase speed">+</button></div>
+          <p class="ro-old" id="sog-ro-old" hidden>last <i id="sog-ro-old-value"></i><span id="sog-ro-old-age"></span> <b class="old-tag">OLD</b></p>
           <p class="hint">Used for fish arches, the simulated 2D and <span data-n="down">DownScan</span> screens, and distance behind the boat.</p>
           <p class="err" id="sog-err" hidden></p>
         </div>
+        <!-- feature:signalk begin -->
+        <div class="field" id="sk-group" role="group" aria-labelledby="sk-h">
+          <p class="eyebrow" id="sk-h">Live data</p>
+          <label for="sk-addr">Signal K address</label>
+          <input id="sk-addr" class="sel" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ws://host:3000/signalk/v1/stream" aria-describedby="sk-hint sk-state" data-save>
+          <p class="hint" id="sk-hint">Where your Signal K server runs. The page connects only to this address.</p>
+          <p class="sk-line" id="sk-line" data-state="no-address"><span class="sk-dot" aria-hidden="true"></span><span id="sk-state">Not connected</span></p>
+        </div>
+        <!-- feature:signalk end -->
         <div class="field" data-eq="ss">
           <label for="ssr"><span data-n="side">SideScan</span> range per side</label>
           <div class="stepper"><button type="button" data-for="ssr" data-step="-5" aria-label="Decrease SideScan range">−</button><div class="box"><input id="ssr" type="text" inputmode="decimal" autocomplete="off" value="40" data-save><span class="unit">m</span></div><button type="button" data-for="ssr" data-step="5" aria-label="Increase SideScan range">+</button></div>
@@ -431,8 +487,8 @@ details.sub > summary .lock + .star { margin-left: 0; }
         <details class="sub" data-sub="ang-h" data-guard>
           <summary><span class="eyebrow" id="ang-h">Beam angles</span><span class="lock" aria-hidden="true">asks before opening</span></summary>
           <div class="subb">
-        <div class="caution" role="note"><strong>Only change these if you know what you are doing and why.</strong> Picking your transducers above fills in the right figures. A wrong angle here quietly makes every distance, footprint and drawing on the page wrong, with nothing to tell you so. Change a figure only when you have a better source, such as a manufacturer's spec or your own measurement on the water, and use the reset button below if in doubt. The live sonar mount angles, which you are meant to set to your boat, are under Sonars on your boat. <span class="contrib">Have verifiable figures that differ from the ones here? Please email them to <a href="mailto:sonar@sugo.se?subject=Beam%20angles" target="_blank" rel="noopener" class="mail">sonar@sugo.se</a> <button type="button" class="mini copyb" data-copy="sonar@sugo.se">Copy address</button>, with links to the sources, so the presets can be corrected for everyone.</span></div>
-        <p class="hint">Each transducer you pick above fills in these figures, with where each one came from. Lowrance publishes no beam angles for its transducers. Humminbird publishes its imaging angles and its Dual Spectrum CHIRP angles, measured where the echo is 10 dB below the center (a wider figure than the common 3 dB convention). Garmin publishes LiveScope's but, as far as could be found, not ClearVü's or SideVü's. Change any value and every section follows; a source turns orange when your value differs from the preset.</p>
+        <div class="caution" role="note"><strong>Only change these if you know what you are doing and why.</strong> Picking your transducers above fills in the right figures. A wrong angle here quietly makes every distance, footprint and drawing on the page wrong, with nothing to tell you so. Change a figure only when you have a better source, such as a manufacturer's spec or your own measurement on the water, and use the reset button below if in doubt. The live sonar mount angles, which you are meant to set to your boat, are under Sonars on your boat. <span class="contrib">Have verifiable figures that differ from the ones here? Please email them to <a href="mailto:dispute@acuteping.com?subject=Beam%20angles" target="_blank" rel="noopener" class="mail">dispute@acuteping.com</a> <button type="button" class="mini copyb" data-copy="dispute@acuteping.com">Copy address</button>, with links to the sources, so the presets can be corrected for everyone.</span></div>
+        <p class="hint">Each transducer you pick above fills in these figures, with where each one came from. Lowrance publishes the ActiveTarget 2 XL's beam angles (20° × 180°) but, as far as could be found, not those of the ActiveTarget 2, the Active Imaging HD 3-in-1 (Medium/High) or the Active Imaging 3-in-1 (Recon nosecone). Humminbird publishes its imaging angles and its Dual Spectrum CHIRP angles, measured where the echo is 10 dB below the center (a wider figure than the common 3 dB convention). Garmin publishes LiveScope's, and ClearVü and SideVü beam widths in its transducer selection guide without saying how it measures them; the calculator has no preset for them. Change any value and every section follows; a source turns orange when your value differs from the preset.</p>
         <div id="ang-img" style="display:grid;gap:0.9rem"></div>
         <div id="ang-live" data-eq="at"></div>
         <button type="button" class="btn" id="ang-reset">Reset beam angles to the presets</button>
@@ -489,7 +545,8 @@ details.sub > summary .lock + .star { margin-left: 0; }
         <svg class="fig" id="ls-svg" viewBox="0 0 340 220" role="img" aria-label="A beam lighting the bottom, with the shadows cast by a fish and the bottom's shape"></svg>
         <div class="legend" id="ls-leg"></div>
         <p class="figt">What one ping draws on the screen, by distance from the transducer</p>
-        <svg class="fig" id="ls-scr" viewBox="0 0 340 94" role="img" aria-label="Echo strength along one ping, from the transducer outwards"></svg>
+        <svg class="fig" id="ls-scr" viewBox="0 0 380 178" role="img" aria-label="Five consecutive pings, one under the other as one continuous view, named ping 1 to ping 5, each showing the strength of the echo from the transducer outwards, right side only; a coloured vertical line marks the first bottom echo; ping 3, in the middle, is the one with the fish, outlined, and its shadow, in a dashed outline, when there is a fish in the beam"></svg>
+        <p class="hint">Each row is one ping, the boat moving on between them; bright is a strong echo, dark is none.</p>
         <dl class="results" id="ls-res"></dl>
         <p class="hint">A generic beam, not a specific transducer: the low one lights from 6° to 60° below horizontal, the steep one from 55° straight down, both out to 5 × the depth. Brightness follows how squarely the sound hits the surface; real returns also depend on what the bottom is made of. The fish is 12% of the depth long, larger than life so its shadow shows, and depth is drawn 2.5 × taller than it is so the shapes don't flatten out. That makes the beam look steeper in the drawing than it is; the numbers are calculated at true scale. For reading a real shadow's size, use Read a shadow in the <span data-n="side">SideScan</span> section.</p>
           </div>
@@ -512,7 +569,8 @@ details.sub > summary .lock + .star { margin-left: 0; }
         <div class="herin">
           <div class="field">
             <label for="hero-dep">Depth</label>
-            <div class="stepper"><button type="button" data-for="dep" data-step="-0.5" aria-label="Decrease depth">−</button><div class="box"><input id="hero-dep" type="text" inputmode="decimal" autocomplete="off" aria-label="Depth under the transducer"><span class="unit" data-len-unit>m</span></div><button type="button" data-for="dep" data-step="0.5" aria-label="Increase depth">+</button></div>
+            <div class="stepper" id="hero-dep-stepper" role="group" aria-label="Depth value" data-sourced="0"><button type="button" data-for="dep" data-step="-0.5" aria-label="Decrease depth">−</button><div class="box"><input id="hero-dep" type="text" inputmode="decimal" autocomplete="off" aria-label="Depth under the transducer"><span class="unit" data-len-unit>m</span><span class="ro-value" id="hero-dep-ro-value"></span><span class="ro-note" id="hero-dep-ro-note"></span></div><button type="button" data-for="dep" data-step="0.5" aria-label="Increase depth">+</button></div>
+            <p class="ro-old" id="hero-dep-ro-old" hidden>last <i id="hero-dep-ro-old-value"></i><span id="hero-dep-ro-old-age"></span> <b class="old-tag">OLD</b></p>
             <p class="err" id="hero-dep-err" hidden></p>
           </div>
           <div class="field">
@@ -572,10 +630,14 @@ details.sub > summary .lock + .star { margin-left: 0; }
         <details class="sub" open data-sub="reach-h">
           <summary><span class="eyebrow" id="reach-h">Boat and rod reach</span></summary>
           <div class="subb">
-        <p class="hint">Where Zone 1 (screen distance up to 1.25 × depth, which is out to 0.75 × depth along the bottom) ends compared with where your rod tip is. The rod tip is the standing offset plus the rod held level, measured from the centreline of the boat where the transducer is.</p>
+        <p class="hint">Where the border between Zone 1 and Zone 2 lies at the current depth, compared with where your rod tip is. Zone 1 is where the paper-fold shortcut (screen distance − depth) has the smaller error: screen distances up to 1.25 × depth, which is out to 0.75 × depth along the bottom. Zone 2 is where taking the screen distance as the horizontal distance has the smaller error. The rod tip is the standing offset plus the rod held level, measured from the transducer across the boat. The transducer position and the standing offset are counted from the centreline of the boat, the scanned side positive; the transducer is on the centreline unless you move it.</p>
         <div class="field">
           <label for="rbw">Boat width</label>
           <div class="stepper"><button type="button" data-for="rbw" data-step="-0.5" aria-label="Decrease boat width">−</button><div class="box"><input id="rbw" type="text" inputmode="decimal" autocomplete="off" value="3" data-save><span class="unit">m</span></div><button type="button" data-for="rbw" data-step="0.5" aria-label="Increase boat width">+</button></div>
+        </div>
+        <div class="field">
+          <label for="rtp">Transducer position across the boat</label>
+          <div class="stepper"><button type="button" data-for="rtp" data-step="-0.1" aria-label="Decrease transducer position">−</button><div class="box"><input id="rtp" type="text" inputmode="decimal" autocomplete="off" value="0" data-save><span class="unit">m</span></div><button type="button" data-for="rtp" data-step="0.1" aria-label="Increase transducer position">+</button></div>
         </div>
         <div class="field">
           <label for="rof">Standing offset from the centreline</label>
@@ -586,7 +648,7 @@ details.sub > summary .lock + .star { margin-left: 0; }
           <div class="stepper"><button type="button" data-for="rrod" data-step="-0.1" aria-label="Decrease rod length">−</button><div class="box"><input id="rrod" type="text" inputmode="decimal" autocomplete="off" value="2.74" data-save><span class="unit">m</span></div><button type="button" data-for="rrod" data-step="0.1" aria-label="Increase rod length">+</button></div>
         </div>
         <p class="err" id="reach-err" hidden></p>
-        <svg class="fig" id="reach-svg" viewBox="0 0 320 150" role="img" aria-label="The boat from above with the rod tip and Zone 1 on the bottom, to one scale"></svg>
+        <svg class="fig" id="reach-svg" viewBox="0 0 320 190" role="img" aria-label="The boat seen from behind with the angler, the rod tip and the border between Zone 1 and Zone 2 on the bottom; to one scale across, depth not to scale"></svg>
         <dl class="compare" id="reach-res"></dl>
         <p class="note" id="reach-note" hidden></p>
         <p class="note" id="reach-cast" hidden></p>
@@ -840,6 +902,7 @@ details.sub > summary .lock + .star { margin-left: 0; }
         <div class="field">
           <label for="scrT">Screen shows the last</label>
           <div class="stepper"><button type="button" data-for="scrT" data-step="-5" aria-label="Decrease screen time">−</button><div class="box"><input id="scrT" type="text" inputmode="decimal" autocomplete="off" value="20" data-save><span class="unit">s</span></div><button type="button" data-for="scrT" data-step="5" aria-label="Increase screen time">+</button></div>
+          <p class="err" id="scr-err" hidden></p>
           <p class="hint">How fast the picture scrolls depends on ping speed and range, so this is a setting of the simulation, not of your unit.</p>
         </div>
         <p class="figt" id="cap-2d" data-eq="2d">2D sonar</p>
@@ -1097,9 +1160,62 @@ details.sub > summary .lock + .star { margin-left: 0; }
           </div>
         </details>
       </section>
+      <!-- feature:beam-help begin -->
+      <p class="hint">The figures here are the presets and where they come from. You can also measure the beams of your own equipment on the water: <button type="button" class="linkbtn" data-tab-link="beam">how to measure your own beams</button>.</p>
+      <!-- feature:beam-help end -->
       <div id="data-list" style="display:grid;gap:1rem"></div>
     </div>
   </details>
+
+  <!-- feature:beam-help begin -->
+  <!-- ============ MEASURE ============ -->
+  <details class="sec" id="sec-beam" data-sec="beam">
+    <summary><span class="st">Measure your own beams</span><span class="sd">Find a beam's real angle on the water with a weight on a line</span><span class="secbtns"><button type="button" class="mini" data-secall="0">Collapse section</button><button type="button" class="mini" data-secall="1">Expand section</button></span></summary>
+    <div class="sec-body">
+      <section class="panel" aria-labelledby="bh-idea">
+        <details class="sub" open data-sub="bh-idea">
+          <summary><span class="eyebrow" id="bh-idea">The idea</span></summary>
+          <div class="subb">
+        <p class="mathp">Hang a target, a weight on a line or a lure, at a fixed distance X to the side of the transducer. Then change its depth z until it just appears on the sonar screen, or just disappears. At that moment it sits on the edge of the beam. Half-angle = arctan(X / z), and the full angle is twice that.</p>
+        <p class="mathp">z is measured from the face of the transducer, not from the surface: the depth mark on the line minus how far the transducer face sits below the surface. The boat stays still, so no GPS is involved.</p>
+        <p class="mathp">Example: X = 2.0, and the target first shows at z = 2.6, both in the same unit. arctan(2.0 / 2.6) = 37.6°, so the beam is 75° wide.</p>
+          </div>
+        </details>
+      </section>
+      <section class="panel" aria-labelledby="bh-setup">
+        <details class="sub" open data-sub="bh-setup">
+          <summary><span class="eyebrow" id="bh-setup">Before you start</span></summary>
+          <div class="subb">
+        <p class="mathp">Pick a dead calm, sheltered spot with a flat soft bottom, no current, and water deep enough that the target can hang well below the transducer, so the line hangs straight down.</p>
+        <p class="mathp">Measure how far below the surface the face of the transducer sits. Mark the point on the boat right above the transducer, and measure every sideways distance from there.</p>
+        <p class="mathp">Set the sonar to manual: a fixed gain, a fixed range, noise rejection and surface clarity off. Write the settings down. Automatic settings change the threshold between pings and spoil the measurement.</p>
+        <p class="mathp">Ping one sonar at a time and switch off the others, since they disturb each other. For a beam that is wide across the boat and thin along it, hang the target out to the side, across the boat. For a round cone, any side will do.</p>
+          </div>
+        </details>
+      </section>
+      <section class="panel" aria-labelledby="bh-rules">
+        <details class="sub" open data-sub="bh-rules">
+          <summary><span class="eyebrow" id="bh-rules">Three rules</span></summary>
+          <div class="subb">
+        <p class="mathp"><b>1. Approach the edge from both directions.</b> Lower the target from outside the beam until it first appears, then raise it from inside until it disappears. Use the average of the two depths; the difference shows how sharp the edge is.</p>
+        <p class="mathp"><b>2. Measure on both sides of the boat.</b> A big difference means the transducer is tilted. The figure to use is the total width.</p>
+        <p class="mathp"><b>3. Repeat at a second distance</b>, for example X = 1 and X = 2, in the same unit. The angle should come out the same. If it does not, you are too close to the transducer: use the larger distance.</p>
+          </div>
+        </details>
+      </section>
+      <section class="panel" aria-labelledby="bh-acc">
+        <details class="sub" open data-sub="bh-acc">
+          <summary><span class="eyebrow" id="bh-acc">How accurate it is</span></summary>
+          <div class="subb">
+        <p class="mathp">Done carefully, a measured half-angle is good to about ±2°. The biggest error is a line that does not hang straight: a 5° lean moves the target sideways by about 9% of its depth. Use a heavy sinker, work only in still water and check by eye that the line is vertical. Swell comes second, because the boat's heave changes z; pick a flat day.</p>
+        <p class="mathp">The edge you find is where the echo drops below what your screen shows at your gain. It is not a fixed −3 dB point. To compare it with a published angle, repeat one measurement with the gain several steps lower: the angle shrinks towards the narrower −3 dB width. Write down both.</p>
+        <p class="mathp">When you have your angles, enter them in Settings, under Beam angles.</p>
+          </div>
+        </details>
+      </section>
+    </div>
+  </details>
+  <!-- feature:beam-help end -->
 
   <!-- ============ MATH ============ -->
   <details class="sec" id="sec-math" data-sec="math">
@@ -1175,10 +1291,12 @@ details.sub > summary .lock + .star { margin-left: 0; }
 
   <footer>
     <p><b>Assumptions.</b> A flat bottom, a level and steady transducer, and sound travelling in a straight line at the speed your unit uses. Slopes, thermoclines and a wrong depth offset all shift the answers. Real beams fade toward their edges instead of stopping sharply.</p>
-    <p><b>Sources.</b> Every preset figure is listed with its source, a link and a confidence rating in the Data and sources section.</p>
-    <p class="src"><b>Source.</b> The <a href="https://github.com/factoincognito/acuteping-web" target="_blank" rel="noopener">source code</a> of this page, its <a href="https://github.com/factoincognito/acuteping-web/blob/main/LICENSE" target="_blank" rel="noopener">licence text</a> and its <a href="https://github.com/factoincognito/acuteping-web/blob/main/CHANGELOG.md" target="_blank" rel="noopener">changelog</a> are in its public repository.</p>
+    <p><b>Data Sources.</b> Every preset figure is listed with its source, a link and a confidence rating in the Data and sources section.</p>
+    <p class="offline"><b>Offline Usage.</b> This page can be used without an internet connection if it is stored on your device. <a href="./" download="acuteping.html">Download this page</a> as one file and open the saved file in your browser.</p>
+    <p class="src"><b>Source Code.</b> The <a href="https://github.com/factoincognito/acuteping-web" target="_blank" rel="noopener">source code</a> of this page, its <a href="https://github.com/factoincognito/acuteping-web/blob/main/LICENSE" target="_blank" rel="noopener">licence text</a> and its <a href="https://github.com/factoincognito/acuteping-web/blob/main/CHANGELOG.md" target="_blank" rel="noopener">changelog</a> are in its public repository.</p>
     <p class="lic"><b>Licence.</b> Free to use. © 2026 Adam Smolowicz. The source code is available under the <a href="https://polyformproject.org/licenses/noncommercial/1.0.0" target="_blank" rel="noopener">PolyForm Noncommercial License 1.0.0</a>: anyone may use, study and change it for non-commercial purposes, but not sell it or use it commercially. Required Notice: Copyright 2026 Adam Smolowicz</p>
-    <p class="ver">Version __VERSION__.</p>
+    <p class="contact"><b>Contact.</b> Questions and other messages: <a href="mailto:info@acuteping.com" class="mail">info@acuteping.com</a>.</p>
+    <p class="ver">Version __VERSION__. <button type="button" class="linklike" id="hist-open">Version history</button></p>
   </footer>
 </div>
 <script type="module" src="/src/main.ts"></script>

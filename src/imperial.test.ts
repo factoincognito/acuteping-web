@@ -340,6 +340,46 @@ describe("the imperial page names no metric unit", () => {
     }
   });
 
+  it("writes the axes and the two marks of the error graph in feet with the page's decimal separator", () => {
+    const graph = (locale: string): string[] =>
+      [
+        ...(
+          sideScanView(inputOf(fieldsOf(), createFormatter(locale, "imperial")))["err-svg"]?.html ??
+          ""
+        ).matchAll(/>([^<]*)<\/text>/g),
+      ].map(([, text]) => String(text));
+    const en = graph("en-US");
+    const sv = graph("sv-SE");
+    expect(en.slice(0, 5)).toEqual(["0", "10", "20", "30", "40"]);
+    expect(en.slice(-2)).toEqual(["9.4", "25.6"]);
+    expect(sv.slice(0, 5)).toEqual(en.slice(0, 5));
+    expect(sv.slice(-2)).toEqual(["9,4", "25,6"]);
+  });
+
+  it("writes the worked example of the error graph with the page's decimal separator", () => {
+    const sv = workedExample(createFormatter("sv-SE"));
+    expect(sv.rows).toEqual([
+      ["x-axis = screen (slant) distance", "20,0 m"],
+      ["Solid: 20,0 − error 2,7", "= 17,3 m"],
+      ["Dashed: (20,0 − 10) + error 7,3", "= 17,3 m"],
+      ["True horizontal √(20² − 10²)", "= 17,3 m"],
+    ]);
+    expect(sv.math).toBe(
+      "Example, d = 10 m, x = 20 m: true horizontal √(400 − 100) = 17,3 m. Solid error 20 − 17,3 = 2,7 m, dashed error 17,3 − 10 = 7,3 m, and 2,7 + 7,3 = 10 m = d.",
+    );
+    const ft = workedExample(createFormatter("sv-SE", "imperial"));
+    expect(ft.rows[1]).toEqual(["Solid: 70,0 − error 9,4", "= 60,6 ft"]);
+    expect(ft.rows[2]).toEqual(["Dashed: (70,0 − 35) + error 25,6", "= 60,6 ft"]);
+  });
+
+  it("writes the numbers of the worked example in the digits of a locale that has its own", () => {
+    const own = workedExample(createFormatter("ar-EG"));
+    const text = [own.aria, own.label, ...own.rows.flat(), own.math].join(" ");
+    expect(text).not.toMatch(/[0-9]/);
+    expect(own.label).toContain("١٠");
+    expect(own.rows[1]?.[0]).toBe("Solid: ٢٠٫٠ − error ٢٫٧");
+  });
+
   it("writes the help pictures of Settings in feet", () => {
     const input = inputOf(fieldsOf(), imperial);
     for (const id of ["dep", "sog", "ssr", "atr", "zt", "dst", "sso", "sst", "atw", "att"]) {

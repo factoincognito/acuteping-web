@@ -3,6 +3,7 @@ import {
   eachSection,
   expect,
   gotoAllOpen,
+  gotoWith,
   openSection,
   type Section,
   STORAGE_KEY,
@@ -216,3 +217,28 @@ for (const live of ["at2", "at2xl"]) {
     await expect(page.locator("#allb-cnt")).toHaveText(`${count} of ${count} shown`);
   });
 }
+
+// The star of a panel sits at the right end of its header, beside the arrow. A guarded panel
+// (the beam angles) shows a lock chip while it is closed and hides it once it is open; the star
+// must not move when the chip goes.
+test("the star of a guarded panel stays at the right end of its header when the panel is open", async ({
+  page,
+}) => {
+  await gotoWith(page, { v: {} });
+  const card = page.locator('details.sub[data-sub="ang-h"]');
+  const gapToRight = (): Promise<number> =>
+    card.evaluate((el) => {
+      const head = el.querySelector(":scope > summary")?.getBoundingClientRect();
+      const star = el.querySelector(":scope > summary .star")?.getBoundingClientRect();
+      if (!head || !star) throw new Error("the panel has no header or no star");
+      return Math.round(head.right - star.right);
+    });
+  await expect(card).not.toHaveAttribute("open", "");
+  const closed = await gapToRight();
+  await card.locator("> summary").click();
+  await page.locator("#ang-dlg .dlg-ok").click();
+  await expect(card).toHaveAttribute("open", "");
+  expect(await gapToRight(), "the star's distance to the right end of the header, open").toBe(
+    closed,
+  );
+});

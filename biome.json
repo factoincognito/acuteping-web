@@ -5,6 +5,7 @@
       "**",
       "!**/coverage",
       "!**/dist",
+      "!**/dist-preview",
       "!fixtures",
       "!legacy",
       "!**/node_modules",

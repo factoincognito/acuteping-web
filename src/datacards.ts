@@ -7,11 +7,13 @@
  * cards are open: the card that is open is the shell's, and the figure a
  * button names is found with `dataRowAt`.
  */
+import { escAttr, escText, lengthAsIs, NO_VALUE } from "./format";
 import { EX } from "./presets";
 import { CK, CONF, IMG_RATED, LIVE_RATED, SRC } from "./sources";
 import { THICKNESS } from "./transducers";
 import type {
   ConeData,
+  Confidence,
   DataRow,
   ElementPatch,
   Formatter,
@@ -61,24 +63,34 @@ const SCALE: Readonly<Record<number, string | undefined>> = CONF;
 /** The sources as they can be read with a key they do not have. */
 const REGISTRY: Readonly<Record<string, Source | undefined>> = SRC;
 
-/** The confidence pips of a level: filled up to it, with the scale's words as the title (`pips`, line 1495). */
+/** Whether a figure's level is a level of the scale: a whole number of 1 to 5. */
+const isLevel = (c: number | undefined): c is Confidence =>
+  c !== undefined && Number.isInteger(c) && c >= 1 && c <= 5;
+
+/** What the pips say of a figure that has no level of the scale (a depth or range whose preset gives none). */
+const NO_LEVEL = "No confidence level";
+
+/**
+ * The confidence pips of a level: filled up to it, with the scale's words as the title (`pips`,
+ * line 1495). A figure without a level of the scale (none, or one the scale does not have) gets
+ * five empty pips and a dash, where the earlier page wrote `undefined` and filled the pips by
+ * the number.
+ */
 export function pips(c: number | undefined): string {
-  // A figure without a level (`rc` of a depth or range that has none) is read as the page reads it:
-  // `PCOL[undefined]` finds nothing, `i <= undefined` is false, and the text says "undefined".
-  const k = Number(c);
-  let h = `<span class="pips" style="--pc:${PCOL[k]}" title="Confidence ${c} of 5: ${SCALE[k]}">`;
-  for (let i = 1; i <= 5; i += 1) h += `<i${i <= (c ?? Number.NaN) ? ' class="on"' : ""}></i>`;
-  return `${h}<b>${c}/5</b></span>`;
+  if (!isLevel(c)) {
+    return `<span class="pips" style="--pc:var(--muted)" title="${NO_LEVEL}">${"<i></i>".repeat(5)}<b>${NO_VALUE}</b></span>`;
+  }
+  let h = `<span class="pips" style="--pc:${PCOL[c]}" title="Confidence ${escAttr(c)} of 5: ${escAttr(SCALE[c])}">`;
+  for (let i = 1; i <= 5; i += 1) h += `<i${i <= c ? ' class="on"' : ""}></i>`;
+  return `${h}<b>${escText(c)}/5</b></span>`;
 }
 
-/** A text for html (`esc`, line 1496); a value that is no text is written as its text. */
-export function esc(t: unknown): string {
-  return String(t)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
+/**
+ * A text for html (`esc`, line 1496): `escAttr` of `format.ts`. A card writes the
+ * double quote of a text as `&quot;` too, as the earlier page did; a single quote
+ * is left (no attribute of the page is written in single quotes).
+ */
+export const esc = escAttr;
 
 /**
  * The top of a dialog that is to sit next to the button that opened it, also
@@ -102,6 +114,8 @@ interface Card {
   readonly title: string;
   /** The key of the preset when it can be in use, else null. */
   readonly inUse: string | null;
+  /** Whether the card is of a live sonar, which only the live field marks; an imaging card is marked only by the two imaging fields. */
+  readonly live: boolean;
   readonly rows: readonly DataRow[];
 }
 
@@ -135,7 +149,7 @@ const named = (c: Pick<ConeData, "n" | "f">): string => (c.n ? `${c.n} ` : "") +
 
 /** The cards of every transducer and live sonar, with the figures of each (`buildData`, lines 1517 to 1544). */
 function cards(fmt: Formatter): Card[] {
-  const metres = (m: number): string => fmt.mNum(m, 0);
+  const metres = (m: number): string => lengthAsIs(fmt, m);
   const list: Card[] = [];
   for (const [k, P] of Object.entries(IMG_RATED)) {
     const who = P.label;
@@ -207,7 +221,7 @@ function cards(fmt: Formatter): Card[] {
     rows.push(
       row(who, `${P.names.side} upper fan edge`, `${P.edge}°`, 1, P.edgeSrc, "", nd, "sso", P.edge),
     );
-    list.push({ id: `dt-${k}`, title: who, inUse: k, rows });
+    list.push({ id: `dt-${k}`, title: who, inUse: k, live: false, rows });
   }
   for (const [k, P] of Object.entries(LIVE_RATED)) {
     const who = P.label;
@@ -216,6 +230,7 @@ function cards(fmt: Formatter): Card[] {
       id: `dt-${k}-l`,
       title: who,
       inUse: k,
+      live: true,
       rows: [
         row(who, "Fan width", `${P.w}°`, P.cw, P.srcW, P.sw, nd, "atw", P.w),
         row(who, "Slice thickness", `${P.t}°`, P.ct, P.srcT, P.st, nd, "att", P.t),
@@ -227,6 +242,7 @@ function cards(fmt: Formatter): Card[] {
     id: "dt-gen",
     title: "Fan thickness (all imaging transducers)",
     inUse: null,
+    live: false,
     rows: [
       row(
         all,
@@ -262,13 +278,15 @@ export function dataRows(input: DataInput): DataRow[] {
 
 /**
  * The figure a button names by its attribute, `d` and its number (the lookup
- * of lines 1558 and 1746): the attribute without its first character as a
- * number, so that `d` alone is the first figure and `d 7 ` the eighth. No
- * figure for a number that is not a whole number of the list.
+ * of lines 1558 and 1746): `d` and the figure's number in plain digits, as the
+ * list writes it (`d0` to `d119`). The earlier page dropped the first character
+ * whatever it was and read the rest with `Number`, so that `d` named the first
+ * figure and `x3`, `d 7 ` and `d1e1` named others; they name none now, nor does
+ * a number that is not a whole number of the list.
  */
 export function dataRowAt(rows: readonly DataRow[], attribute: string): DataRow | undefined {
-  const n = Number(attribute.slice(1));
-  return Number.isInteger(n) && n >= 0 ? rows[n] : undefined;
+  const m = /^d(0|[1-9][0-9]*)$/.exec(attribute);
+  return m?.[1] === undefined ? undefined : rows[Number(m[1])];
 }
 
 /** What a figure's source line says: its text, and the link when it names a source (`drow`, line 1498). */
@@ -277,7 +295,7 @@ function sourceLine(r: DataRow): string {
   return (
     esc(r.text) +
     (S
-      ? `<br>Source: <a href="${S.u}" target="_blank" rel="noopener">${esc(S.t)}</a> · checked ${CK}`
+      ? `<br>Source: <a href="${escAttr(S.u)}" target="_blank" rel="noopener">${esc(S.t)}</a> · checked ${escText(CK)}`
       : "")
   );
 }
@@ -298,19 +316,20 @@ const choice = (local: SectionLocal, id: string): string => {
 
 /**
  * The cards, the scale of the confidence levels and the date of the checks
- * (`buildData`, lines 1511 to 1555). A card is marked "in use" when a
- * transducer field holds its key.
+ * (`buildData`, lines 1511 to 1555). An imaging card is marked "in use" when
+ * one of the two imaging fields holds its key, and a live card when the live
+ * field does. The earlier page looked in the three fields together, so that
+ * an imaging transducer named Other marked the live card of Other as well, and
+ * a live sonar named Other the imaging card (decision of 2026-12-04: each card
+ * is marked by its own kind of field).
  */
 export function dataView(input: DataInput): SectionView {
-  const used = [
-    choice(input.local, "img-p"),
-    choice(input.local, "img-s"),
-    choice(input.local, "live-p"),
-  ];
+  const imaging = [choice(input.local, "img-p"), choice(input.local, "img-s")];
+  const live = [choice(input.local, "live-p")];
   let n = 0;
   const html = cards(input.fmt)
     .map((card) => {
-      const inuse = card.inUse !== null && used.includes(card.inUse);
+      const inuse = card.inUse !== null && (card.live ? live : imaging).includes(card.inUse);
       const rows = card.rows
         .map((r) => {
           const id = `d${n}`;
@@ -324,7 +343,7 @@ export function dataView(input: DataInput): SectionView {
   const scale = ([5, 4, 3, 2, 1] as const)
     .map(
       (c) =>
-        `<div><dt>${pips(c)}</dt><dd style="font-family:var(--font-body);text-align:left;margin-left:12px">${CONF[c]}</dd></div>`,
+        `<div><dt>${pips(c)}</dt><dd style="font-family:var(--font-body);text-align:left;margin-left:12px">${escText(CONF[c])}</dd></div>`,
     )
     .join("");
   return {
@@ -343,21 +362,25 @@ export function disputeView(d: DataRow): SectionView {
   if (d.noDispute) return { "nod-what": { text: `${d.who}: ${d.name}, ${d.val}` } };
   const S = d.source;
   const src =
-    esc(d.text) + (S ? `<br><a href="${S.u}" target="_blank" rel="noopener">${esc(S.t)}</a>` : "");
+    esc(d.text) +
+    (S ? `<br><a href="${escAttr(S.u)}" target="_blank" rel="noopener">${esc(S.t)}</a>` : "");
   const subject = `Dispute: ${d.who}, ${d.name}`;
-  const body = `Transducer: ${d.who}\nFigure: ${d.name}\nValue in the calculator: ${d.val} (confidence ${d.c}/5)\nCurrent source: ${d.text}${S ? ` (${S.u})` : ""}\n\nWhat I think it should be:\n\nSource (link):\n`;
+  const level = isLevel(d.c) ? `confidence ${d.c}/5` : "no confidence level";
+  const body = `Transducer: ${d.who}\nFigure: ${d.name}\nValue in the calculator: ${d.val} (${level})\nCurrent source: ${d.text}${S ? ` (${S.u})` : ""}\n\nWhat I think it should be:\n\nSource (link):\n`;
   const mail: ElementPatch = {
     attrs: {
-      href: `mailto:sonar@sugo.se?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`,
+      href: `mailto:dispute@acuteping.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`,
     },
   };
   return {
     "dsp-who": { text: d.who },
     "dsp-name": { text: d.name },
     "dsp-val": { text: d.val },
-    "dsp-conf": { html: `${pips(d.c)} ${esc(SCALE[Number(d.c)])}` },
+    "dsp-conf": { html: isLevel(d.c) ? `${pips(d.c)} ${esc(SCALE[d.c])}` : pips(d.c) },
     "dsp-src": { html: src },
     "dsp-mail": mail,
-    "dsp-copy": { attrs: { "data-copy": `To: sonar@sugo.se\nSubject: ${subject}\n\n${body}` } },
+    "dsp-copy": {
+      attrs: { "data-copy": `To: dispute@acuteping.com\nSubject: ${subject}\n\n${body}` },
+    },
   };
 }

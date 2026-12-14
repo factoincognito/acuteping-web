@@ -4,16 +4,21 @@
  * with the locale named in the test.
  */
 import {
+  axisNumber,
   createFormatter,
   deg,
   degList,
   dl,
+  lengthAsIs,
   lineStyle,
   niceRange,
   niceRangeSS,
   RANGE_STEPS,
   RANGE_STEPS_SS,
   rad,
+  spansApart,
+  textWidth,
+  thinStep,
 } from "./format";
 
 const NBSP = " ";
@@ -43,11 +48,14 @@ describe("createFormatter, en-US", () => {
     [999.95, "1000.0"],
     [1234.5, "1234.5"],
     [1234567.89, "1234567.9"],
-    [-0.004, "-0.00"],
+    [-0, "0.00"],
+    [-0.004, "0.00"],
+    [-0.0049, "0.00"],
+    [-0.005, "-0.01"],
     [-0.5, "-0.50"],
     [-1.25, "-1.3"],
     [-12.34, "-12.3"],
-  ])("fmt(%p) is %p: two decimals under 1, one from 1, no grouping", (v, expected) => {
+  ])("fmt(%p) is %p: two decimals under 1, one from 1, no minus before a zero", (v, expected) => {
     expect(f.fmt(v)).toBe(expected);
   });
 
@@ -61,6 +69,11 @@ describe("createFormatter, en-US", () => {
     [1.5, 0, "2"],
     [2.5, 0, "3"],
     [-0.5, 0, "-1"],
+    [-0.4, 0, "0"],
+    [-0, 0, "0"],
+    [-0.04, 1, "0.0"],
+    [-0.05, 1, "-0.1"],
+    [-0.004, 2, "0.00"],
     [19.5, 0, "20"],
     [60.5, 0, "61"],
     [1234567.891, 0, "1234568"],
@@ -76,9 +89,10 @@ describe("createFormatter, en-US", () => {
     [12.345, 2, "12.35"],
     [1234.5, 2, "1234.50"],
     [1.23456, 3, "1.235"],
-    [NaN, 1, "NaN"],
+    [NaN, 0, DASH],
+    [NaN, 1, DASH],
     [Infinity, 0, INFINITY],
-  ])("num(%p, %p) is %p: exactly that many decimals, no grouping", (n, digits, expected) => {
+  ])("num(%p, %p) is %p: that many decimals, no minus before a zero", (n, digits, expected) => {
     expect(f.num(n, digits)).toBe(expected);
   });
 
@@ -87,8 +101,9 @@ describe("createFormatter, en-US", () => {
     [0.5, "0.50 m"],
     [12.34, "12.3 m"],
     [999.94, "999.9 m"],
-    [999.95, "1000.0 m"],
-    [999.99, "1000.0 m"],
+    [999.949, "999.9 m"],
+    [999.95, "1,000 m"],
+    [999.99, "1,000 m"],
     [1000, "1,000 m"],
     [1000.4, "1,000 m"],
     [1234.5, "1,235 m"],
@@ -96,9 +111,11 @@ describe("createFormatter, en-US", () => {
     [1e6, "1,000,000 m"],
     [-5, "-5.0 m"],
     [-2000, "-2000.0 m"],
-    [NaN, "NaN m"],
+    [-0.004, "0.00 m"],
+    [-0, "0.00 m"],
+    [NaN, `${DASH} m`],
     [Infinity, `${INFINITY} m`],
-  ])("dist(%p) is %p: as fmt under 1000 m, a grouped whole number from there", (v, expected) => {
+  ])("dist(%p) is %p: as fmt under 999.95 m, a grouped whole number from there", (v, expected) => {
     expect(f.dist(v)).toBe(expected);
   });
 
@@ -108,6 +125,10 @@ describe("createFormatter, en-US", () => {
     [[{ a: 20 }, { a: 60 }], "20° / 60°"],
     [[{ a: 19.5 }, { a: 60.5 }, { a: 119.4 }], "20° / 61° / 119°"],
     [[{ a: 86, f: "455 kHz" }, { a: 55 }], "86° / 55°"],
+    [[{ a: NaN }, { a: 36 }], `${DASH}° / 36°`],
+    [[{ a: 85 }, { a: NaN }], `85° / ${DASH}°`],
+    [[{ a: -0.4 }, { a: 20 }], "0° / 20°"],
+    [[{ a: -0.4 }, { a: -5 }], "0° / -5°"],
   ])("degList(%j) is %p", (list, expected) => {
     expect(degList(f, list)).toBe(expected);
   });
@@ -126,7 +147,8 @@ describe("createFormatter, sv-SE (comma decimals)", () => {
     [12.34, "12,3"],
     [999.95, "1000,0"],
     [1234567.89, "1234567,9"],
-    [-0.004, `${MINUS}0,00`],
+    [-0.004, "0,00"],
+    [-0, "0,00"],
     [-0.5, `${MINUS}0,50`],
     [-12.34, `${MINUS}12,3`],
     [NaN, DASH],
@@ -137,12 +159,13 @@ describe("createFormatter, sv-SE (comma decimals)", () => {
   it.each([
     [2.5, 0, "3"],
     [-0.5, 0, `${MINUS}1`],
+    [-0.4, 0, "0"],
     [1234567.891, 0, "1234568"],
     [12.34, 1, "12,3"],
     [-3.25, 1, `${MINUS}3,3`],
     [12.345, 2, "12,35"],
     [1234.5, 2, "1234,50"],
-    [NaN, 1, "NaN"],
+    [NaN, 1, DASH],
     [Infinity, 0, INFINITY],
   ])("num(%p, %p) is %p", (n, digits, expected) => {
     expect(f.num(n, digits)).toBe(expected);
@@ -151,14 +174,16 @@ describe("createFormatter, sv-SE (comma decimals)", () => {
   it.each([
     [0.5, "0,50 m"],
     [12.34, "12,3 m"],
-    [999.95, "1000,0 m"],
+    [999.949, "999,9 m"],
+    [999.95, `1${NBSP}000 m`],
+    [999.99, `1${NBSP}000 m`],
     [1000, `1${NBSP}000 m`],
     [1234.5, `1${NBSP}235 m`],
     [12345.6, `12${NBSP}346 m`],
     [1e6, `1${NBSP}000${NBSP}000 m`],
     [-5, `${MINUS}5,0 m`],
     [-2000, `${MINUS}2000,0 m`],
-    [NaN, "NaN m"],
+    [NaN, `${DASH} m`],
     [Infinity, `${INFINITY} m`],
   ])("dist(%p) is %p: the locale's grouping from 1000 m", (v, expected) => {
     expect(f.dist(v)).toBe(expected);
@@ -166,6 +191,63 @@ describe("createFormatter, sv-SE (comma decimals)", () => {
 
   it("degList has no decimals to localise", () => {
     expect(degList(f, [{ a: 19.5 }, { a: 60.5 }, { a: 119.4 }])).toBe("20° / 61° / 119°");
+  });
+
+  it("degList writes a dash for an angle without a number and no minus before a zero", () => {
+    expect(degList(f, [{ a: NaN }, { a: -0.4 }, { a: -5 }])).toBe(`${DASH}° / 0° / ${MINUS}5°`);
+  });
+});
+
+describe("createFormatter, feet: dist keeps one form around the limit of the shown unit", () => {
+  const f = createFormatter("en-US", "imperial");
+
+  it.each([
+    [999.94, "999.9 ft"],
+    [999.96, "1,000 ft"],
+    [999.99, "1,000 ft"],
+    [1000, "1,000 ft"],
+    [NaN, `${DASH} ft`],
+  ])("dist of %p ft is %p", (feet, expected) => {
+    expect(f.dist(f.metres(feet))).toBe(expected);
+  });
+});
+
+describe("lengthAsIs: a range or a distance written as it is (decision of 2026-12-02 and of 2026-12-04)", () => {
+  const metric = createFormatter("en-US");
+  const swedish = createFormatter("sv-SE");
+  const imperial = createFormatter("en-US", "imperial");
+
+  it.each([
+    ["a whole length keeps no decimal", 12, "12 m"],
+    ["12.5 m was written 13 m", 12.5, "12.5 m"],
+    ["0.4 m was written 0 m", 0.4, "0.40 m"],
+    ["1.25 m", 1.25, "1.3 m"],
+    ["a length whole at the page's precision is whole", 29.96, "30 m"],
+    ["30.06 m", 30.06, "30.1 m"],
+    ["12,000 m", 12000, "12000 m"],
+    ["0.004 m is not a whole 0", 0.004, "0.00 m"],
+    ["zero is a whole 0", 0, "0 m"],
+  ])("%s", (_what, metres, expected) => {
+    expect(lengthAsIs(metric, metres)).toBe(expected);
+  });
+
+  it("writes the comma of sv-SE", () => {
+    expect(lengthAsIs(swedish, 12.5)).toBe("12,5 m");
+    expect(lengthAsIs(swedish, 0.4)).toBe("0,40 m");
+    expect(lengthAsIs(swedish, 12)).toBe("12 m");
+  });
+
+  it("writes feet as they are: 30 m is 98.4 ft, 30.48 m is a whole 100 ft", () => {
+    expect(lengthAsIs(imperial, 30)).toBe("98.4 ft");
+    expect(lengthAsIs(imperial, 30.48)).toBe("100 ft");
+    expect(lengthAsIs(imperial, 0.1)).toBe("0.33 ft");
+  });
+
+  it("writes a number that is none, or not finite, as the formatter writes it to no decimal", () => {
+    expect(lengthAsIs(metric, Number.NaN)).toBe(metric.mNum(Number.NaN, 0));
+    expect(lengthAsIs(metric, Number.POSITIVE_INFINITY)).toBe(
+      metric.mNum(Number.POSITIVE_INFINITY, 0),
+    );
   });
 });
 
@@ -186,6 +268,44 @@ describe("createFormatter, the locale it is given", () => {
     });
     expect(f.fmt(1234.56)).toBe(own.format(1234.56));
     expect(f.dist(1234.56)).toBe(`${(1235).toLocaleString()} m`);
+  });
+});
+
+describe("axisNumber: a number on the axis of a graph", () => {
+  // Not the earlier page's lines, which write the axes with toFixed and Math.round
+  // (the decision of 2026-12-02 gives the page's own formatter and the true values).
+  const en = createFormatter("en-US");
+  const sv = createFormatter("sv-SE");
+
+  it.each([
+    [0, 0.5, "0.0", "0,0"],
+    [0.5, 0.5, "0.5", "0,5"],
+    [1.5, 0.5, "1.5", "1,5"],
+    [2, 0.1, "2.0", "2,0"],
+    [0, 2.5, "0", "0"],
+    [2.5, 2.5, "2.5", "2,5"],
+    [5, 2.5, "5", "5"],
+    [7.5, 2.5, "7.5", "7,5"],
+    [12.5, 2.5, "12.5", "12,5"],
+    [10, 5, "10", "10"],
+    [3.5999999999999996, 1.2, "3.6", "3,6"],
+    [6.000000000000001, 1.2, "6", "6"],
+    [30, 20, "30", "30"],
+  ])("%d on an axis of steps of %d is written %s (en-US) and %s (sv-SE)", (value, step, a, b) => {
+    expect(axisNumber(en, value, step)).toBe(a);
+    expect(axisNumber(sv, value, step)).toBe(b);
+  });
+
+  it("writes the digits of a locale that has its own", () => {
+    const ar = createFormatter("ar-EG");
+    expect(axisNumber(ar, 2.5, 2.5)).toBe("٢٫٥");
+    expect(axisNumber(ar, 10, 5)).toBe("١٠");
+    expect(axisNumber(ar, 0.5, 0.5)).toBe("٠٫٥");
+  });
+
+  it("writes a value that is no number as the page writes it", () => {
+    expect(axisNumber(en, Number.NaN, 5)).toBe(DASH);
+    expect(axisNumber(en, Number.NaN, 0.5)).toBe(DASH);
   });
 });
 
@@ -312,5 +432,173 @@ describe("dl: the rows of a result list", () => {
     ).toBe(
       "<div><dt>Depth</dt><dd>10.0 m</dd></div><div><dt>Range</dt><dd><b>30.0</b> m</dd></div>",
     );
+  });
+});
+
+describe("textWidth: the width of a text in the page's figures", () => {
+  it.each([
+    [0, 11, 0],
+    [1, 10, 6.04],
+    [5, 11, 33.22],
+    [20, 11, 132.88],
+  ])("%p characters at a font size of %p are %p wide", (chars, size, width) => {
+    expect(textWidth(chars, size)).toBeCloseTo(width, 10);
+  });
+});
+
+describe("spansApart: whether the labels of a row stay clear of each other", () => {
+  it("is true for no label, one label, and labels with room between them", () => {
+    expect(spansApart([])).toBe(true);
+    expect(spansApart([[0, 10]])).toBe(true);
+    expect(
+      spansApart([
+        [0, 10],
+        [10.5, 20],
+        [30, 40],
+      ]),
+    ).toBe(true);
+  });
+
+  it("is true for labels that touch, which is the least distance: the end value", () => {
+    expect(
+      spansApart([
+        [0, 10],
+        [10, 20],
+      ]),
+    ).toBe(true);
+    expect(
+      spansApart([
+        [0, 14],
+        [14, 28],
+        [28, 42],
+      ]),
+    ).toBe(true);
+  });
+
+  it("is false once a label reaches into the next, by any amount a sum can tell", () => {
+    expect(
+      spansApart([
+        [0, 10],
+        [9.99, 20],
+      ]),
+    ).toBe(false);
+    expect(
+      spansApart([
+        [0, 10],
+        [10, 20],
+        [19, 30],
+      ]),
+    ).toBe(false);
+    expect(
+      spansApart([
+        [0, 20],
+        [5, 8],
+      ]),
+    ).toBe(false);
+  });
+
+  it("takes labels that touch by a sum's rounding as touching", () => {
+    expect(
+      spansApart([
+        [0, 0.1 + 0.2],
+        [0.3, 1],
+      ]),
+    ).toBe(true);
+  });
+
+  it("reads a row that runs the other way, as the labels of a column that is counted upwards", () => {
+    expect(
+      spansApart([
+        [80, 95],
+        [65, 80],
+        [50, 65],
+      ]),
+    ).toBe(true);
+    expect(
+      spansApart([
+        [80, 95],
+        [66, 81],
+      ]),
+    ).toBe(false);
+  });
+
+  it("reads only the label next to a label: the order of a row is the order it stands in", () => {
+    expect(
+      spansApart([
+        [0, 10],
+        [20, 30],
+        [0, 5],
+      ]),
+    ).toBe(true);
+  });
+});
+
+describe("thinStep: the step of a scale whose labels do not overlap", () => {
+  /** Labels `size` wide, a mark every `step`, `per` along the scale to each unit of the step. */
+  const apartAt =
+    (size: number, per: number, count = 20) =>
+    (step: number) =>
+      spansApart(
+        Array.from({ length: count }, (_, i): [number, number] => [
+          i * step * per,
+          i * step * per + size,
+        ]),
+      );
+
+  it("keeps the step of a scale whose labels are apart", () => {
+    expect(thinStep(5, () => true)).toBe(5);
+    expect(thinStep(20, apartAt(14, 1))).toBe(20);
+    expect(thinStep(0.5, apartAt(11, 28))).toBe(0.5);
+  });
+
+  it("keeps the step where the labels just touch, and thins it where they just overlap", () => {
+    expect(thinStep(25, apartAt(14, 14 / 25))).toBe(25);
+    expect(thinStep(25, apartAt(14, 13.99 / 25))).toBe(50);
+  });
+
+  it.each([
+    [25, 14, 0.5, 50],
+    [25, 14, 0.2, 100],
+    [25, 14, 0.04, 500],
+    [20, 15, 0.7, 100],
+    [20, 11, 0.01, 2000],
+    [20, 11, 0.0044, 2500],
+    [5, 15, 2, 10],
+    [5, 15, 0.5, 50],
+    [10, 33, 1, 50],
+    [100, 30, 0.2, 200],
+    [2.5, 11, 0.5, 25],
+    [0.5, 11, 5, 2.5],
+    [0.5, 11, 3, 5],
+  ])(
+    "thins a step of %p, labels %p wide, %p along to each unit, to %p",
+    (base, size, per, step) => {
+      expect(thinStep(base, apartAt(size, per))).toBe(step);
+    },
+  );
+
+  it("chooses a nice step that is a whole multiple of the scale's own, so that each mark that stays is one it had", () => {
+    for (const base of [0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100]) {
+      for (const per of [3, 0.3, 0.03, 0.003, 0.0003]) {
+        const step = thinStep(base, apartAt(30, per));
+        const times = step / base;
+        expect(Math.abs(times - Math.round(times))).toBeLessThan(1e-9);
+        expect(apartAt(30, per)(step)).toBe(true);
+        expect(`${step}`).toMatch(/^((1|2|25|5)0*|2\.5)$/);
+      }
+    }
+  });
+
+  it("takes the least step that does", () => {
+    const asked: number[] = [];
+    thinStep(20, (step) => {
+      asked.push(step);
+      return step >= 500;
+    });
+    expect(asked).toEqual([20, 100, 200, 500]);
+  });
+
+  it("gives up with the last step it tried where no step makes the labels apart", () => {
+    expect(thinStep(20, () => false)).toBe(5e9);
   });
 });

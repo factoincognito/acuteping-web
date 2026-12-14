@@ -16,15 +16,18 @@ import {
 
 /**
  * The fields of a state the earlier page saved, with the fields the page has
- * added: the system of units, in Settings just before the depth, and the three
- * of the boat and rod reach, in SideScan just after the distance on screen.
+ * added: the system of units, in Settings just before the depth, and the four
+ * of the boat and rod reach, in SideScan just after the distance on screen, and the
+ * source of the depth and of the speed, each just before its field. The released page
+ * has no Signal K address field: it is in the preview build only (src/features.cjs).
  */
 function withUnits(recorded: Record<string, string | boolean>): Record<string, string | boolean> {
   const fields: Record<string, string | boolean> = {};
   for (const [id, value] of Object.entries(recorded)) {
-    if (id === "dep") fields.units = "metric";
+    if (id === "dep") Object.assign(fields, { units: "metric", "depth-src": "settings" });
+    if (id === "sog") fields["sog-src"] = "settings";
     fields[id] = value;
-    if (id === "ssR") Object.assign(fields, { rbw: "3", rof: "1", rrod: "2.74" });
+    if (id === "ssR") Object.assign(fields, { rbw: "3", rtp: "0", rof: "1", rrod: "2.74" });
   }
   return fields;
 }
@@ -39,7 +42,8 @@ test.describe("a visitor with nothing saved", () => {
     await page.goto("/");
     await settled(page);
     const keys = await page.evaluate(() => Object.keys(localStorage));
-    expect(keys).toEqual([STORAGE_KEY]);
+    // The version history keeps the version last seen under a key of its own (docs/SPEC.md 5.6 item 4).
+    expect([...keys].sort()).toEqual(["acuteping.seen-version", STORAGE_KEY].sort());
     const state = await saved(page);
     expect(Object.keys(state)).toEqual(["v", "ui"]);
     // Every field of the page is saved, in the order of the page: a tick box as true or false.
@@ -69,7 +73,6 @@ test.describe("a visitor with nothing saved", () => {
       "relDepth",
       "errOn",
       "behind",
-      "fp",
       "mode",
       "pins",
       "tab",
@@ -80,7 +83,8 @@ test.describe("a visitor with nothing saved", () => {
     // As the earlier page saved it, but for the cards that are noted as open (see `withoutOpenCards`),
     // and the view and the pins it did not have.
     const { mode: _mode, pins: _pins, tab: _tab, ...earlier } = state.ui;
-    const recorded = recording("defaults", "light").scenario.ui;
+    // The earlier page also saved the state `fp`, which nothing read; the page does not.
+    const { fp: _fp, ...recorded } = recording("defaults", "light").scenario.ui;
     expect(withoutOpenCards(earlier)).toEqual(withoutOpenCards(recorded));
     // The cards of the earlier page; the hero card of SideScan is one it did not have.
     const cards = Object.keys(state.ui.sub as object).filter((card) => !NEW_CARDS.includes(card));
@@ -201,6 +205,30 @@ test("loads the beam angles of a saved state over those of its transducers", asy
   expect((await saved(page)).v).toMatchObject({ cone0: "44", side3: "70", atw: "99" });
 });
 
+test("loads a state the earlier page saved for two transducers that share a frequency, on the same rows", async ({
+  page,
+}) => {
+  // The earlier page listed 800 kHz to the side once, as the third row, with the 55° of the XM 14 HW
+  // (the XM 14 HW's 455 kHz was left out: the XM 14 CMSI has it). The state names that row by its number.
+  await gotoWith(page, {
+    v: { "img-p": "hb_xm14cmsi", "img-s": "hb_xm14hw", side2: "55" },
+    ui: { ssf: "2", fds: "2" },
+  });
+  await expect(page.locator("#side2")).toHaveValue("55");
+  await expect(page.locator('label[for="side2"]')).toContainText("800 kHz (XM 14 HW)");
+  // The 455 kHz of the XM 14 HW is listed for it now, after the rows of the earlier page, with its own 86°.
+  await expect(page.locator('label[for="side3"]')).toContainText("455 kHz (XM 14 HW)");
+  await expect(page.locator("#side3")).toHaveValue("86");
+  await openSection(page, "ss");
+  await expect(page.locator('#ssf button[data-v="2"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('#ssf button[data-v="2"]')).toContainText("800 kHz (XM 14 HW)");
+  await openSection(page, "vs");
+  await expect(page.locator('#fds button[data-v="2"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('#fds button[data-v="2"]')).toContainText("800 kHz (XM 14 HW)");
+  expect((await saved(page)).v).toMatchObject({ side2: "55" });
+  expect((await saved(page)).ui).toMatchObject({ ssf: "2", fds: "2" });
+});
+
 test("saves a card that is closed at once, without waiting for a new drawing", async ({ page }) => {
   await page.goto("/");
   await settled(page);
@@ -295,15 +323,45 @@ test("loads a state the earlier page saved, and saves it back unchanged", async 
   await expect(page.locator('#dbt button[data-v="vs"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#db-out")).toHaveText("2.8 m back");
   // The state the page saves after loading is the state it was given, key for key.
-  // The earlier page saved no system of units, no view, no pins and no tab: the page adds its metric choice
-  // after the last field, the view in front of the rest (as the helper writes it), then the pins and the tab (the one the test showed last).
+  // The earlier page saved no system of units, no source of the depth or of the speed, no view, no pins and no tab: the page adds its metric choice
+  // and the two sources (in the order of the page) after the last field, the view in front of the rest (as the helper writes it), then the pins and the tab (the one the test showed last).
+  // The pair this state names lists a frequency both transducers have once for each: it has two more
+  // down and two more side rows than the earlier page listed, after the rows the earlier page listed
+  // (the 455 and 800 kHz of the XM 9 HW). The page saves the angles of those rows
+  // after the metric choice, and their choice to show them (behind) after the ones saved. The state
+  // `fp` the earlier page saved stays as it was saved: the page reads none of it.
+  const moreRows = {
+    v: { down4: "75", down5: "45", side4: "86", side5: "86" },
+    behind: { side4: true, side5: true, down4: true, down5: true },
+  };
   const expectedState = {
     ...seed,
-    v: { ...seed.v, units: "metric", rbw: "3", rof: "1", rrod: "2.74" },
-    ui: { mode: "lab", ...seed.ui, sub, pins: "hero-ss", tab: "db" },
+    v: {
+      ...seed.v,
+      units: "metric",
+      "depth-src": "settings",
+      "sog-src": "settings",
+      ...moreRows.v,
+      rbw: "3",
+      rtp: "0",
+      rof: "1",
+      rrod: "2.74",
+    },
+    ui: {
+      mode: "lab",
+      ...seed.ui,
+      behind: { ...(seed.ui.behind as object), ...moreRows.behind },
+      sub,
+      pins: "hero-ss",
+      tab: "db",
+    },
   };
   expect(await savedText(page)).toBe(JSON.stringify(expectedState));
   const { mode: _mode, pins: _pins, tab: _tab, ...earlier } = (await saved(page)).ui;
+  // What the earlier page saved is what remains once the rows of the pair's shared frequencies go.
+  const without = (rows: unknown, added: object) =>
+    Object.fromEntries(Object.entries(rows as object).filter(([id]) => !(id in added)));
+  earlier.behind = without(earlier.behind, moreRows.behind);
   const cards = Object.fromEntries(
     Object.entries(earlier.sub as Record<string, boolean>).filter(
       ([card]) => !NEW_CARDS.includes(card),
@@ -320,9 +378,161 @@ test("starts from the defaults when what is saved is no state", async ({ page })
   expect((await saved(page)).v).toEqual(withUnits(recording("defaults", "light").scenario.fields));
 });
 
+test("reads a saved source that no provider has as typed here, and saves it as settings", async ({
+  page,
+}) => {
+  await gotoWith(page, {
+    v: { dep: "7", sog: "3", "depth-src": "no-such-provider", "sog-src": "" },
+    ui: {},
+  });
+  await expect(page.locator("#depth-src")).toHaveValue("settings");
+  await expect(page.locator("#sog-src")).toHaveValue("settings");
+  await expect(page.locator("#dep")).toHaveValue("7");
+  const state = (await saved(page)).v;
+  expect(state["depth-src"]).toBe("settings");
+  expect(state["sog-src"]).toBe("settings");
+});
+
 test("leaves a saved field that is empty at the value of the markup", async ({ page }) => {
   await gotoWith(page, { v: { dep: "", sog: "3", "eq-ss": false }, ui: {} });
   await expect(page.locator("#dep")).toHaveValue("10");
   await expect(page.locator("#sog")).toHaveValue("3");
   await expect(page.locator("#eq-ss")).not.toBeChecked();
+});
+
+// The Decision of 2026-12-02: a saved value that is not valid for its field is ignored and the
+// field shows its default; the rest of the saved state stays and the page shows no message (the
+// fixture fails the test on a console error or an uncaught error).
+test("ignores each saved value that is not valid for its field and keeps the valid ones", async ({
+  page,
+}) => {
+  await gotoWith(page, {
+    v: {
+      dep: "12",
+      "eq-ss": "false",
+      "eq-ds": false,
+      "img-p": "nope",
+      "img-s": "lowrance",
+      "live-p": "nope",
+    },
+    ui: {
+      lsB: "cliff",
+      lsA: "STEEP",
+      ssMode: "x",
+      db: "x",
+      f2d: "01",
+      fds: " 1 ",
+      ssf: true,
+      sub: 5,
+      behind: [true],
+      relDepth: 10,
+    },
+  });
+  // The valid neighbours stay: the depth, and the tick box saved as false.
+  await expect(page.locator("#dep")).toHaveValue("12");
+  await expect(page.locator("#eq-ds")).not.toBeChecked();
+  // A tick box saved as the text false, and lists that hold none of the saved texts, show the page's own.
+  await expect(page.locator("#eq-ss")).toBeChecked();
+  await expect(page.locator("#img-p")).toHaveValue("lowrance");
+  await expect(page.locator("#img-s")).toHaveValue("");
+  await expect(page.locator("#live-p")).toHaveValue("at2");
+  await openSection(page, "ls");
+  await expect(page.locator('#lsb button[data-v="rock"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('#lsa button[data-v="low"]')).toHaveAttribute("aria-pressed", "true");
+  await openSection(page, "ss");
+  await expect(page.locator('#ssmode button[data-v="bottom"]')).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.locator("#bottom-tool")).toBeVisible();
+  await expect(page.locator('#ssf button[data-v="0"]')).toHaveAttribute("aria-pressed", "true");
+  await openSection(page, "vs");
+  await expect(page.locator('#f2d button[data-v="0"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('#fds button[data-v="0"]')).toHaveAttribute("aria-pressed", "true");
+  await openSection(page, "db");
+  await expect(page.locator('#dbt button[data-v="ss"]')).toHaveAttribute("aria-pressed", "true");
+  const state = await saved(page);
+  expect(state.ui).toMatchObject({
+    lsB: "rock",
+    lsA: "low",
+    ssMode: "bottom",
+    db: "ss",
+    f2d: "0",
+    fds: "0",
+    ssf: "0",
+    relDepth: 10,
+    behind: expect.objectContaining({ side0: true, cone0: true }),
+  });
+  expect(Array.isArray(state.ui.behind)).toBe(false);
+  expect(Array.isArray(state.ui.sub) || typeof state.ui.sub !== "object").toBe(false);
+});
+
+// The selects `at-n` (how many live sonar transducers) and `ssalign` (how the narrower side fans are aimed)
+// take only a saved text that is one of their options: any other saved value is ignored and the select
+// shows its default (docs/SPEC.md 3.1, the decision of 2026-12-08).
+for (const [name, atN, align] of [
+  ["a text that is no option", "nope", "nope"],
+  ["a text of another case", "TWO", "INNER"],
+  ["a number and a truth value", 1, true],
+  ["an object and an array", {}, ["center"]],
+] as const) {
+  test(`shows the default of at-n and ssalign for a saved value that is none of their options: ${name}`, async ({
+    page,
+  }) => {
+    await gotoWith(page, { v: { dep: "12", "at-n": atN, ssalign: align }, ui: {} });
+    // The valid neighbour stays; the two selects show their defaults and no blank.
+    // Soft, so that a failing select does not hide the other.
+    await expect(page.locator("#dep")).toHaveValue("12");
+    await expect.soft(page.locator("#at-n")).toHaveValue("2");
+    await expect.soft(page.locator("#ssalign")).toHaveValue("inner");
+    // The page saves what the selects show.
+    const state = await saved(page);
+    expect.soft(state.v).toMatchObject({ dep: "12", "at-n": "2", ssalign: "inner" });
+  });
+}
+
+test("keeps a saved text that is one of the options of at-n and ssalign", async ({ page }) => {
+  await gotoWith(page, { v: { "at-n": "1", ssalign: "center" }, ui: {} });
+  await expect(page.locator("#at-n")).toHaveValue("1");
+  await expect(page.locator("#ssalign")).toHaveValue("center");
+  const state = await saved(page);
+  expect(state.v).toMatchObject({ "at-n": "1", ssalign: "center" });
+});
+
+// The state `fp` of the earlier page was set for every beam and read by nothing; a state that holds
+// one still loads, the footprints show the beams the chips show, and the page saves the `fp` as it was.
+test("ignores a saved fp: the footprints follow the chips, and it is saved as it was", async ({
+  page,
+}) => {
+  const fp = { cone0: false, cone1: false, down0: false, down1: false, down2: false, side0: true };
+  await gotoWith(page, { v: {}, ui: { fp } });
+  await openSection(page, "cmp");
+  await expect(page.locator("#allb-cnt")).toHaveText("10 of 11 shown");
+  await expect(page.locator("#fp-res dt")).toHaveCount(10);
+  const state = await saved(page);
+  expect(state.ui.fp).toEqual(fp);
+  expect(state.ui.behind).toMatchObject({ side0: true, side1: false, cone0: true, down2: true });
+});
+
+test("keeps each saved choice that is valid for its field", async ({ page }) => {
+  await gotoWith(page, {
+    v: { "img-p": "hb_xm920", "img-s": "hb_xm9hw", "live-p": "ml2", "eq-ss": true, "eq-ds": false },
+    ui: { lsB: "wave", lsA: "steep", ssMode: "susp", db: "vs", f2d: "1", fds: "1", ssf: "1" },
+  });
+  await expect(page.locator("#img-s")).toHaveValue("hb_xm9hw");
+  await expect(page.locator("#live-p")).toHaveValue("ml2");
+  await expect(page.locator("#eq-ss")).toBeChecked();
+  await expect(page.locator("#eq-ds")).not.toBeChecked();
+  await openSection(page, "ls");
+  await expect(page.locator('#lsb button[data-v="wave"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('#lsa button[data-v="steep"]')).toHaveAttribute("aria-pressed", "true");
+  await openSection(page, "ss");
+  await expect(page.locator('#ssmode button[data-v="susp"]')).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.locator('#ssf button[data-v="1"]')).toHaveAttribute("aria-pressed", "true");
+  await openSection(page, "vs");
+  await expect(page.locator('#f2d button[data-v="1"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('#fds button[data-v="1"]')).toHaveAttribute("aria-pressed", "true");
 });

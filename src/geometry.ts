@@ -5,7 +5,7 @@
  * Nothing here reads the page: what the earlier functions read from it (the
  * field `ssalign`, the number format) is given.
  */
-import { rad } from "./format";
+import { NO_VALUE, rad } from "./format";
 import type { FanFootprint, Formatter, Point, Polygon, Settings, SideAngles } from "./types";
 
 /** The value of the field `ssalign` that aims the narrower fans around the center line. */
@@ -17,12 +17,14 @@ const SECTOR_STEPS = 48;
 /** The number of steps each long edge of a fan's footprint is drawn in. */
 const FAN_STEPS = 40;
 
-/** Under this distance, in metres, a side fan is said to start under the boat. */
-const NO_GAP_UNDER = 0.005;
+/** Under this distance, in metres, a side fan is said to start under the boat (the one limit; `beams.ts` and `sidescan.ts` import it). */
+export const NO_GAP_UNDER = 0.005;
 
 /**
  * The part of an outline that is not deeper than `depth`: its corners at or
  * above that line, with a new corner on the line wherever an edge crosses it.
+ * A corner exactly on the line is a corner of the result once: an edge that
+ * ends or starts on the line crosses it at that corner, which is not added again.
  * A corner whose depth is not a number counts as deeper.
  */
 export function clipBelow(poly: Polygon, depth: number): Point[] {
@@ -35,7 +37,7 @@ export function clipBelow(poly: Polygon, depth: number): Point[] {
     const ain = a[1] <= depth;
     const bin = b[1] <= depth;
     if (ain) out.push(a);
-    if (ain !== bin) {
+    if (ain !== bin && a[1] !== depth && b[1] !== depth) {
       const t = (depth - a[1]) / (b[1] - a[1]);
       out.push([a[0] + t * (b[0] - a[0]), depth]);
     }
@@ -60,11 +62,12 @@ export function sectorPoly(psi1: number, psi2: number, range: number, depth: num
 
 /**
  * The range a side fan is drawn to, in metres: the range of Settings, or the
- * frequency's greatest range `maxr` where that is shorter. A greatest range of
- * zero, or one that is not a number, counts as none.
+ * frequency's greatest range `maxr` where that is shorter. A greatest range
+ * that is not over zero (zero, a negative one, or one that is not a number)
+ * counts as none: a range cannot be shorter than nothing.
  */
 export function ssRange(a: Pick<Settings, "ssr">, maxr: number | undefined): number {
-  return maxr ? Math.min(a.ssr, maxr) : a.ssr;
+  return maxr !== undefined && maxr > 0 ? Math.min(a.ssr, maxr) : a.ssr;
 }
 
 /**
@@ -72,44 +75,69 @@ export function ssRange(a: Pick<Settings, "ssr">, maxr: number | undefined): num
  * share of the widest fan's, `o` the upper edge of the widest fan in degrees
  * below horizontal and `w` its width in degrees. `align` is the value of the
  * field `ssalign`, or undefined on a page without it: a narrower fan keeps the
- * inner edge of the widest, unless the field says `ALIGN_CENTER`.
+ * inner edge of the widest, unless the field says `ALIGN_CENTER`. The upper
+ * edge of the fan stops at horizontal (0) whichever the alignment, and the fan
+ * keeps its width.
  */
 export function ssAngles(kf: number, o: number, w: number, align: string | undefined): SideAngles {
   const w2 = w * kf;
-  const o2 = align !== ALIGN_CENTER ? o + w - w2 : Math.max(0, o + w / 2 - w2 / 2);
+  const o2 = Math.max(0, align !== ALIGN_CENTER ? o + w - w2 : o + w / 2 - w2 / 2);
   return { aOut: rad(o2), aIn: rad(o2 + w2) };
 }
 
 /**
  * Where a fan that points straight down meets a flat bottom at the depth `d`:
- * `ang` is its width and `th` its thickness, both in degrees.
+ * `ang` is its width and `th` its thickness, both in degrees. A depth or a
+ * width under 0 is taken as 0 (a point, or a line front to back), so `X` is
+ * never negative. A width of 180 degrees or more meets the whole bottom: `X`
+ * and `Le` are endless and `pts` is empty, whatever the depth, also one that is
+ * not a number. `Lc` does not use the width: it is `depth * tan(th / 2)`, so 0
+ * at a depth of 0 or under, and NaN where the depth or the thickness is not a
+ * number. Under 180 degrees a depth or a width that is not a number gives NaN
+ * for `X` and `Le` and in `pts`, and a thickness that is not a number gives NaN
+ * for `Le` and in `pts` and leaves `X`. A thickness is not limited: -20 and 200
+ * degrees give a negative `Lc` at a depth over 0, and under 180 degrees a
+ * negative `Le`.
  */
 export function fanPoly(d: number, ang: number, th: number): FanFootprint {
-  const X = d * Math.tan(rad(ang / 2));
+  const depth = Math.max(d, 0);
+  const width = Math.max(ang, 0);
+  const Lc = depth * Math.tan(rad(th / 2));
+  if (width >= 180) {
+    return { pts: [], X: Number.POSITIVE_INFINITY, Lc, Le: Number.POSITIVE_INFINITY };
+  }
+  const X = depth * Math.tan(rad(width / 2));
   const up: Point[] = [];
   const dn: Point[] = [];
   for (let k = 0; k <= FAN_STEPS; k++) {
     const x = -X + (2 * X * k) / FAN_STEPS;
-    const L = Math.hypot(d, x) * Math.tan(rad(th / 2));
+    const L = Math.hypot(depth, x) * Math.tan(rad(th / 2));
     up.push([x, L]);
     dn.unshift([x, -L]);
   }
   return {
     pts: up.concat(dn),
     X,
-    Lc: d * Math.tan(rad(th / 2)),
-    Le: Math.hypot(d, X) * Math.tan(rad(th / 2)),
+    Lc,
+    Le: Math.hypot(depth, X) * Math.tan(rad(th / 2)),
   };
 }
 
 /**
  * What a side fan covers of the bottom, in words: from `xIn` to `xOut` metres
- * out to each side.
+ * out to each side. A dash where an edge is no distance out from the boat (one
+ * under 0 or not a number), or where the outer is nearer than the inner
+ * beyond the gap that is called none: the fan then covers no width of bottom
+ * to put in words. A fan that starts under the boat (an inner edge under
+ * `NO_GAP_UNDER`) covers the strip out to `xOut`, also where `xOut` is a hair
+ * nearer than `xIn`, as for a range equal to the depth.
  */
 export function ssCover(f: Formatter, xIn: number, xOut: number): string {
+  if (!(xIn >= 0 && xOut >= 0)) return NO_VALUE;
   if (xIn < NO_GAP_UNDER) {
     return `${f.m(2 * xOut)} wide strip of bottom: from under the boat out to ${f.m(xOut)} each side`;
   }
+  if (xOut < xIn) return NO_VALUE;
   return `2 × ${f.m(xOut - xIn)} of bottom: from ${f.len(xIn)} to ${f.m(xOut)} out each side, with a ${f.m(2 * xIn)} gap under the boat`;
 }
 
@@ -125,8 +153,8 @@ const cross = (o: Point, p: Point, q: Point): number =>
  * wrong way, so that the last point of the chain is no corner.
  */
 function turnsBack(chain: readonly Point[], p: Point): boolean {
-  const o = chain.at(-2);
-  const q = chain.at(-1);
+  const o = chain[chain.length - 2];
+  const q = chain[chain.length - 1];
   return o !== undefined && q !== undefined && cross(o, q, p) <= 0;
 }
 
@@ -144,11 +172,20 @@ function chainOf(pts: readonly Point[]): Point[] {
  * The outline around a set of points: its corners from the one with the
  * smallest first coordinate, along the side of the smaller second coordinates
  * to the one with the greatest first coordinate, and back along the other side.
- * Points inside it and on its sides are left out. A single point gives no
- * outline, and two give both.
+ * Points inside it and on its sides are left out, and so are points that have
+ * no position (a coordinate that is not a number). Two points give both; one
+ * point, or any number of copies of one, gives that point once.
  */
 export function hull(pts: Polygon): Point[] {
-  const sorted = pts.slice().sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  const sorted = pts
+    .filter(([x, y]) => !Number.isNaN(x) && !Number.isNaN(y))
+    .sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  // Sorted, the first and the last are the same point only where all of them are.
+  if (first !== undefined && last !== undefined && first[0] === last[0] && first[1] === last[1]) {
+    return [first];
+  }
   const lo = chainOf(sorted);
   const up = chainOf(sorted.slice().reverse());
   return lo.slice(0, -1).concat(up.slice(0, -1));

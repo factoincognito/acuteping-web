@@ -14,7 +14,7 @@ export interface Formatter {
   readonly system: UnitSystem;
   /** The name of its unit of length: `m` or `ft`. */
   readonly unit: string;
-  /** `n` with exactly `digits` decimals and no grouping. */
+  /** `n` with exactly `digits` decimals and no grouping; a dash for NaN, and no minus before a zero. */
   num(n: number, digits: number): string;
   /** A value as the page shows it: two decimals under 1, one from 1, a dash when it is not finite. */
   fmt(v: number): string;
@@ -30,7 +30,7 @@ export interface Formatter {
   lenNum(metres: number, digits: number): string;
   /** A length in metres as `lenNum` shows it, with the unit of the system. */
   mNum(metres: number, digits: number): string;
-  /** A distance in metres with its unit: as `m` under 1000 m (or its feet), a grouped whole number from there. */
+  /** A distance in metres with its unit: as `m` under 999.95 (metres or feet), a grouped whole number from there; no number is a dash. */
   dist(v: number): string;
 }
 
@@ -73,8 +73,6 @@ export interface UiState {
   errOn: Record<string, boolean>;
   /** The beams drawn in the view from behind, by beam. */
   behind: Record<string, boolean>;
-  /** The beams drawn in the footprints view, by beam. */
-  fp: Record<string, boolean>;
   /** The view of the page: `quick` for Quick Boat, `lab` for Full Lab. */
   mode: string;
   /** The panels pinned to Quick Boat, by panel, in the order pinned, as one text with commas. */
@@ -197,8 +195,6 @@ export interface RatedPreset extends Preset {
   readonly fc: Confidence;
   /** The key of the source of the frequencies in the source registry, or empty. */
   readonly fs: string;
-  /** The confidence level of the fan's upper edge. */
-  readonly ec: Confidence;
 }
 
 /** An imaging preset as the page offers it: rated, with its brand and its short name. */
@@ -402,7 +398,7 @@ export interface ChipItem {
 export interface ChipGroup {
   /** The sonar of the group (`data-eq`). */
   readonly eq: string;
-  /** The group's heading. */
+  /** The group's heading, as html: its text escaped. */
   readonly heading: string;
   readonly items: readonly ChipItem[];
 }
@@ -581,3 +577,87 @@ export interface Surface {
   resize(height: number): Ctx2D;
   readonly ctx: Ctx2D;
 }
+
+/** A data point the page can take from a provider instead of from a typed field (docs/design/live-data-providers.md 2). */
+export type DataPointId = "depth" | "sog";
+
+/**
+ * One reading in SI units (m, m/s); `receivedAt` is the page's own clock, `performance.now()`, in milliseconds.
+ * `stamp` is the provider's own timestamp of it, in milliseconds since the epoch, set by a provider whose
+ * stream carries one; it is never compared with the page's clock (3.2).
+ */
+export interface Reading {
+  readonly value: number;
+  readonly receivedAt: number;
+  readonly stamp?: number;
+}
+
+/**
+ * Per data point, the provider timestamp (milliseconds since the epoch) that a reading must exceed to count
+ * as new: the floor of 3.2. A data point with no entry has no floor yet.
+ */
+export type Floors = Readonly<Partial<Record<DataPointId, number>>>;
+
+/** Where a data point comes from: `settings` (typed here) or the id of a provider. A plain string, as a union with `settings` adds nothing. */
+export type DataSource = string;
+
+/** The source of each data point. */
+export type Bindings = Readonly<Record<DataPointId, DataSource>>;
+
+/**
+ * A provider of live data: pure code that reads the messages of one kind of stream
+ * (docs/design/live-data-providers.md 2). The shell owns the transport.
+ */
+export interface Provider {
+  readonly id: string;
+  readonly label: string;
+  readonly provides: readonly DataPointId[];
+  /** What the subscribe message asks for. */
+  readonly paths: readonly string[];
+  /** The context the shell passes until a hello message has named another. */
+  readonly defaultContext: string;
+  /** The own vessel's context that a hello message names, or undefined if the message is none. Never throws. */
+  contextOf(message: string): string | undefined;
+  /**
+   * The timestamp (milliseconds since the epoch) that a hello message carries, from which a reading counts as new,
+   * or undefined if the message is none or has none. A provider whose stream has no timestamps gives undefined. Never throws.
+   */
+  floorOf(message: string): number | undefined;
+  /**
+   * One received message in, zero or more readings out. A message of any other context gives nothing, and so does
+   * a reading that does not exceed the floor of its data point in `floors` (3.2; none given is no floor). Never throws.
+   */
+  decode(
+    message: string,
+    receivedAt: number,
+    selfContext: string,
+    floors?: Floors,
+  ): readonly (readonly [DataPointId, Reading])[];
+}
+
+/** The state of the "Live data" group. */
+export type ConnectionState =
+  | "no-address"
+  | "rejected"
+  | "connecting"
+  | "connected"
+  | "connected-no-data"
+  | "refused"
+  | "closed";
+
+/** What the page holds of the provider bound to one data point. */
+export interface Held {
+  readonly providerId: string;
+  /** The latest accepted reading; a reading the page cannot accept leaves it as it was. */
+  readonly accepted?: Reading;
+  /** Set by `forgetAge`, cleared by the next accepted reading. */
+  readonly ageUnknown?: boolean;
+}
+
+export type HeldMap = Partial<Record<DataPointId, Held>>;
+
+/** A data point as the page reads it now. `last` and `ageMs` of `nodata` are set when an accepted reading is held (and its age is known). */
+export type Resolved =
+  | { readonly state: "settings" }
+  | { readonly state: "live"; readonly value: number; readonly ageMs: number }
+  | { readonly state: "nodata"; readonly last?: Reading; readonly ageMs?: number };

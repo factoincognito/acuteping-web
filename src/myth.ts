@@ -6,6 +6,7 @@
  * into the unit of the page. Nothing here reads the page.
  */
 
+import { createFormatter, escText } from "./format";
 import { sketchFrame } from "./sidescan";
 import type { ElementPatch, Formatter, SectionLocal, SectionView, Settings } from "./types";
 
@@ -21,8 +22,13 @@ export const MYTH_KEYS = [
   "dock-res",
 ] as const;
 
-/** The fields of the reach panel, by id: the boat's width, the standing offset and the rod's length. */
+/**
+ * The fields of the reach panel, by id: the boat's width, the transducer's position across the boat, the
+ * standing offset and the rod's length. Positions and the offset are signed, in metres from the centreline,
+ * with the scanned side positive.
+ */
 export const FIELD_BOAT_WIDTH = "rbw";
+export const FIELD_TRANSDUCER = "rtp";
 export const FIELD_OFFSET = "rof";
 export const FIELD_ROD = "rrod";
 
@@ -31,6 +37,12 @@ export const ZONE1_SCREEN = 1.25;
 
 /** How far Zone 1 reaches along the bottom, in depths: √(1.25² − 1). */
 export const ZONE1_REACH = Math.sqrt(ZONE1_SCREEN * ZONE1_SCREEN - 1);
+
+/** The label of Zone 1 in the picture of the reach: the rule that makes a distance belong to it. */
+export const ZONE1_LABEL = "Zone 1: paper-fold error is the smaller";
+
+/** The label of Zone 2: it is the zone where the horizontal distance has the smaller error, not "the zone beyond Zone 1". */
+export const ZONE2_LABEL = "Zone 2: horizontal error is the smaller";
 
 /** What the false path is called. */
 export const FOLD_TITLE = "Paper-fold myth: Screen − Depth";
@@ -86,44 +98,169 @@ export function foldPath(H: number, R: number): string {
 // The reach of the rod tip
 // ---------------------------------------------------------------------------
 
-/** The reach of the rod tip against Zone 1, in metres from the centreline of the boat. */
+/** The reach of the rod tip against Zone 1, in metres from the transducer, across the boat. */
 export interface Reach {
-  /** The rod tip: the standing offset plus the rod held level. */
+  /** The depth the figure is drawn for. */
+  readonly depth: number;
+  /** Where the transducer is, in metres from the centreline of the boat, the scanned side positive; 0 is the centreline. */
+  readonly transducer: number;
+  /**
+   * The rod tip, from the transducer: the standing offset, minus the transducer's position, plus the rod held
+   * level. Negative when the tip is on the other side of the transducer from the scanned side.
+   */
   readonly tip: number;
-  /** Where Zone 1 ends along the bottom, 0.75 times the depth. */
+  /** Where Zone 1 ends and Zone 2 begins along the bottom: the border, 0.75 times the depth. */
   readonly zone1: number;
   /** How much of Zone 1 is beyond the rod tip; 0 when all of it is under it. */
   readonly beyond: number;
   /** Whether all of Zone 1 is under the rod tip. */
   readonly under: boolean;
-  /** The depth from which part of Zone 1 is beyond the rod tip. */
+  /** The depth down to which all of Zone 1 is under the rod tip; 0 when the tip is not on the scanned side of the transducer. */
   readonly until: number;
 }
 
-/** The message of the first field of the reach that fails, or an empty text. */
-export function reachError(width: number, offset: number, rod: number): string {
+/**
+ * The message of the first field of the reach that fails, in the order of the panel, or an empty text. The
+ * standing offset and the transducer's position are each within half the boat width of the centreline, on
+ * either side. The transducer is on the centreline unless it is given.
+ */
+export function reachError(width: number, offset: number, rod: number, transducer = 0): string {
   if (!(width > 0) || !finite(width)) return "The boat width must be a number above 0.";
-  if (!(offset >= 0) || !finite(offset)) return "The standing offset must be 0 or more.";
-  if (offset > width / 2) return "The standing offset cannot be more than half the boat width.";
+  if (!finite(transducer)) return "The transducer position must be a number.";
+  if (Math.abs(transducer) > width / 2) {
+    return "The transducer position cannot be more than half the boat width from the centreline.";
+  }
+  if (!finite(offset)) return "The standing offset must be a number.";
+  if (Math.abs(offset) > width / 2) {
+    return "The standing offset cannot be more than half the boat width.";
+  }
   if (!(rod > 0) || !finite(rod)) return "The rod length must be a number above 0.";
+  if (!finite(extent(width, offset, rod, transducer, 0))) return TOO_LARGE;
   return "";
 }
 
-/** The reach for a depth and the three fields, or null when a field or the depth fails. */
-export function reach(H: number, width: number, offset: number, rod: number): Reach | null {
-  if (reachError(width, offset, rod) !== "" || !finite(H) || !(H > 0)) return null;
-  const tip = offset + rod;
+/** The message for fields that are each a number but whose sum the picture cannot draw. */
+const TOO_LARGE =
+  "The boat width, the positions and the rod length are too large to draw together.";
+
+/**
+ * The sum of the lengths that the picture adds to one another, each taken as large as it can be: half the
+ * boat's width, the transducer's position, the standing offset, the rod and twice the depth (the border of
+ * Zone 1 lies 0.75 times the depth from the transducer). The sums and differences that the picture makes are
+ * none larger than this, so when it is a number they are numbers.
+ */
+function extent(
+  width: number,
+  offset: number,
+  rod: number,
+  transducer: number,
+  depth: number,
+): number {
+  return width / 2 + Math.abs(transducer) + Math.abs(offset) + rod + 2 * depth;
+}
+
+/** The reach for a depth and the fields, or null when a field or the depth fails, or the picture cannot hold it. */
+export function reach(
+  H: number,
+  width: number,
+  offset: number,
+  rod: number,
+  transducer = 0,
+): Reach | null {
+  if (reachError(width, offset, rod, transducer) !== "" || !finite(H) || !(H > 0)) return null;
+  if (!finite(extent(width, offset, rod, transducer, H))) return null;
+  const tip = offset - transducer + rod;
   const zone1 = ZONE1_REACH * H;
   return {
+    depth: H,
+    transducer,
     tip,
     zone1,
     beyond: Math.max(0, zone1 - tip),
     under: zone1 <= tip,
-    until: tip / ZONE1_REACH,
+    until: tip > 0 ? tip / ZONE1_REACH : 0,
   };
 }
 
-const FRAME = { width: 320, height: 150, left: 24, right: 24 } as const;
+const FRAME = { width: 320, height: 190, left: 24, right: 24 } as const;
+
+/**
+ * The heights of the picture, top down. Across, the picture is to scale;
+ * down, it is not: the bottom is always `BOTTOM` below the water line
+ * (`WATER`), whatever the depth, since a depth of 40 m or more would not fit
+ * at the scale across (SPEC 5.3.2).
+ */
+const Y = {
+  title: 12,
+  tipLabel: 27,
+  hand: 51,
+  gunwale: 58,
+  water: 72,
+  feet: 74,
+  keel: 82,
+  centreLabel: 106,
+  borderLabel: 116,
+  bottom: 132,
+  zoneBar: 134,
+  borderEnd: 146,
+  keyOne: 158,
+  keyTwo: 172,
+  note: 186,
+} as const;
+
+/**
+ * The figure of the angler and the rod (SPEC 5.3.2, option C), in pixels of the
+ * frame. It is one size whatever the depth: every x is an offset (`dx`) from the
+ * angler's x, every y a height of the frame, and only the rod's end, the tip,
+ * moves with the scale across. The heights of the feet and the hands are in `Y`.
+ */
+const FIGURE = {
+  /** The width of the lines of the outline: head, torso, legs and arms. */
+  outline: 1.6,
+  head: { y: 37, r: 4.5 },
+  /** The torso: its half width at the hips and at the shoulders, their heights, and the height the neck curves up to. */
+  torso: { hipHalf: 6.5, hipY: 61, shoulderHalf: 5.5, shoulderY: 47, collarY: 42.5 },
+  /** Each leg: its half distance from the middle at the hip and at the foot (the foot is at `Y.feet`). */
+  leg: { hipHalf: 2.5, footHalf: 3.5 },
+  /** The near arm to the hands; the far arm, to the elbow and on to the rod. [dx1, y1, dx2, y2] */
+  nearArm: [5, 48, 13, 51],
+  farUpper: [-5, 48, 2, 54],
+  farLower: [2, 54, 11, 52],
+  /** The handle, where the hands hold it: from `from` to `to` (dx), `width` thick. */
+  handle: { from: 9, to: 20, width: 4 },
+  /** The blank, from the end of the handle to the tip. */
+  blank: { width: 1.5 },
+  /** The guides, each at its share of the blank, under it. */
+  guide: { shares: [0.35, 0.6, 0.82], y: 52.6, r: 1.1, width: 0.9 },
+  /** The reel under the handle. */
+  reel: { dx: 14, y: 55.5, r: 2.8, width: 1.3 },
+  /** The dot of the tip. */
+  tip: { r: 3 },
+} as const;
+
+/** Half the width of a line, how far its stroke reaches past the line's end or a circle's edge. */
+const halfOf = (width: number): number => width / 2;
+
+/** The rod's handle is drawn only when the tip is farther out than its start, so that the handle has a length. */
+const HANDLE_MIN_TIP = FIGURE.handle.from;
+
+/**
+ * The reel is drawn only when the tip is at least as far out as the reel's right
+ * edge (its centre, radius and half its stroke), so the tip is beyond the reel.
+ */
+const REEL_MIN_TIP = FIGURE.reel.dx + FIGURE.reel.r + halfOf(FIGURE.reel.width);
+
+/** How far a guide's ring reaches from its centre: its radius and half its stroke. */
+const GUIDE_REACH = FIGURE.guide.r + halfOf(FIGURE.guide.width);
+
+/** How far the keel's end is from the centreline, of the half width of the boat. */
+const KEEL_SHARE = 0.6;
+
+/** The mark of the transducer: its half width and its height, and how far under the hull it starts. */
+const TRANSDUCER_MARK = { half: 4, height: 7, gap: 1.5 } as const;
+
+/** How far the label of the transducer stands from its mark, in pixels across. */
+const TRANSDUCER_LABEL_GAP = 7;
 
 /** The width of a character of the figure's text, 10.5 px of a monospace face (SPEC 5.3.3). */
 export const LABEL_CHAR_PX = 6.3;
@@ -135,33 +272,171 @@ const LABEL_LIMIT = FRAME.width - 6;
 const c = (v: number): number => Math.round(v * 100) / 100;
 
 /**
- * The boat from above with the angler, the rod and the band under the rod tip,
- * over the stretch of the bottom that Zone 1 covers, all to one scale across
- * from the centreline of the boat, where the transducer is.
+ * The boat seen from behind, out to the scanned side of the centreline: the
+ * water line and the bottom, the boat in section, the transducer under it, the
+ * angler standing in the boat and the rod held out level to its tip, and on the
+ * bottom the border of Zone 1 and Zone 2 at 0.75 times the depth from the
+ * transducer, with each zone marked and named by its rule. Across it is all to
+ * one scale, in metres from the centreline; down the depth is not (see `Y`),
+ * and the picture says so. The picture starts at the centreline, and at the far
+ * edge of the boat (so that the whole boat is drawn) when the transducer or the
+ * angler is on the far side of it (SPEC 5.3.2).
  */
 export function reachSvg(f: Formatter, width: number, offset: number, r: Reach): string {
   const x0 = FRAME.left;
-  const extent = Math.max(r.zone1, r.tip, width / 2, 0.5);
-  const s = (FRAME.width - FRAME.left - FRAME.right) / extent;
-  const at = (metres: number): number => c(x0 + metres * s);
-  const label = (x: number, y: number, text: string, extra = ""): string =>
-    `<text x="${c(x)}" y="${y}" font-family="var(--font-data)" font-size="10.5" fill="var(--fg)"${extra}>${text}</text>`;
+  const half = width / 2;
+  const place = r.transducer;
+  const tipFromCentre = r.tip + place;
+  const farSide = Math.min(place, offset) < 0;
+  const least = farSide ? -half : 0;
+  // Zone 2 always has a stretch to show: the depth is the least reach that puts the border at three quarters of it.
+  const most = Math.max(place + Math.max(r.depth, 0.5), tipFromCentre, half);
+  const s = (FRAME.width - FRAME.left - FRAME.right) / (most - least);
+  const at = (metres: number): number => c(x0 + (metres - least) * s);
+  const end = at(most);
+  const border = at(place + r.zone1);
+  const tipX = at(tipFromCentre);
+  const anglerX = at(offset);
+  const transducerX = at(place);
+  const centreX = at(0);
+  const hullX = at(half);
+  const keelX = c(centreX + (hullX - centreX) * KEEL_SHARE);
+  const hullFrom = at(farSide ? -half : 0);
+  const keelFrom = farSide ? c(centreX - (hullX - centreX) * KEEL_SHARE) : hullFrom;
+  // The hull's lower edge where the transducer is: the keel's flat, then up the side to the gunwale.
+  const keelHalf = half * KEEL_SHARE;
+  const aside = Math.abs(place);
+  const hullBottom =
+    aside <= keelHalf
+      ? Y.keel
+      : Y.keel - ((aside - keelHalf) / (half - keelHalf)) * (Y.keel - Y.gunwale);
+  const markTop = c(Math.max(hullBottom, Y.water) + TRANSDUCER_MARK.gap);
+  const halo = ' stroke="var(--surface)" stroke-width="3" paint-order="stroke"';
+  const label = (x: number, y: number, text: string, extra = "", fill = "var(--fg)"): string =>
+    `<text x="${c(x)}" y="${y}" font-family="var(--font-data)" font-size="10.5" fill="${fill}"${extra}>${escText(text)}</text>`;
+  const line = (
+    part: string,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    style: string,
+  ): string => `<line data-part="${part}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${style}/>`;
   let g = "";
-  g += `<rect data-zone="tip" x="${x0}" y="26" width="${c(r.tip * s)}" height="56" fill="var(--accent)" opacity="0.18"/>`;
-  g += `<rect data-part="boat" x="${x0}" y="34" width="${c((width / 2) * s)}" height="40" rx="3" fill="var(--surface)" stroke="var(--muted)" stroke-width="1.2"/>`;
-  g += `<line x1="${x0}" y1="22" x2="${x0}" y2="86" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 3"/>`;
-  g += `<line x1="${at(offset)}" y1="54" x2="${at(r.tip)}" y2="54" stroke="var(--fg)" stroke-width="2"/>`;
-  g += `<circle data-part="angler" cx="${at(offset)}" cy="54" r="5" fill="var(--fg)"/>`;
-  g += `<circle cx="${at(r.tip)}" cy="54" r="3" fill="var(--accent)"/>`;
-  g += `<rect data-zone="zone1" x="${x0}" y="98" width="${c(r.zone1 * s)}" height="14" fill="var(--bad)" opacity="0.4"/>`;
-  g += `<line x1="${at(r.zone1)}" y1="94" x2="${at(r.zone1)}" y2="116" stroke="var(--bad)" stroke-width="2"/>`;
-  g += label(x0 + 4, 16, "Vertical jigging / rod tip reach");
+  g += `<rect data-part="water" x="${x0}" y="${Y.water}" width="${c(end - x0)}" height="${Y.bottom - Y.water}" fill="var(--water)" opacity="0.14"/>`;
+  g += `<polygon data-part="boat" points="${hullFrom},${Y.gunwale} ${hullX},${Y.gunwale} ${keelX},${Y.keel} ${keelFrom},${Y.keel}" fill="var(--surface)" stroke="var(--muted)" stroke-width="1.2" stroke-linejoin="round"/>`;
+  g += line("waterline", x0, Y.water, end, Y.water, 'stroke="var(--water)" stroke-width="1.5"');
+  g += line("bottom", x0, Y.bottom, end, Y.bottom, 'stroke="var(--muted)" stroke-width="2"');
+  g += `<rect data-zone="zone1" x="${transducerX}" y="${Y.zoneBar}" width="${c(border - transducerX)}" height="8" fill="var(--bad)" opacity="0.45"/>`;
+  g += `<rect data-zone="zone2" x="${border}" y="${Y.zoneBar}" width="${c(end - border)}" height="8" fill="var(--water)" opacity="0.8"/>`;
+  g += line(
+    "centreline",
+    centreX,
+    28,
+    centreX,
+    Y.borderEnd,
+    'stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 3"',
+  );
+  g += line(
+    "border",
+    border,
+    Y.water,
+    border,
+    Y.borderEnd,
+    'stroke="var(--fg)" stroke-width="1.5"',
+  );
+  g += line(
+    "tip-drop",
+    tipX,
+    30,
+    tipX,
+    Y.bottom,
+    'stroke="var(--accent)" stroke-width="1.2" stroke-dasharray="2 3"',
+  );
+  const x = (dx: number): number => c(anglerX + dx);
+  const ink = `stroke="var(--fg)" stroke-width="${FIGURE.outline}" stroke-linecap="round"`;
+  const stroke = (part: string, [dx1, y1, dx2, y2]: readonly [number, number, number, number]) =>
+    line(part, x(dx1), y1, x(dx2), y2, ink);
+  const outlined = 'fill="var(--surface)" stroke="var(--fg)"';
+  const t = FIGURE.torso;
+  g += `<circle data-part="angler" cx="${anglerX}" cy="${FIGURE.head.y}" r="${FIGURE.head.r}" ${outlined} stroke-width="${FIGURE.outline}"/>`;
+  g += `<path data-part="torso" d="M ${x(-t.hipHalf)} ${t.hipY} L ${x(-t.shoulderHalf)} ${t.shoulderY} Q ${x(0)} ${t.collarY} ${x(t.shoulderHalf)} ${t.shoulderY} L ${x(t.hipHalf)} ${t.hipY} Z" ${outlined} stroke-width="${FIGURE.outline}" stroke-linejoin="round"/>`;
+  g += stroke("legs", [-FIGURE.leg.hipHalf, t.hipY, -FIGURE.leg.footHalf, Y.feet]);
+  g += stroke("legs", [FIGURE.leg.hipHalf, t.hipY, FIGURE.leg.footHalf, Y.feet]);
+  g += stroke("arms", FIGURE.nearArm);
+  g += stroke("arms", FIGURE.farUpper);
+  g += stroke("arms", FIGURE.farLower);
+  // The rod: only what fits before the tip is drawn (SPEC 5.3.2), so nothing of it is past the tip.
+  const reachOut = tipX - anglerX;
+  const handleTo = x(FIGURE.handle.to);
+  const handleEnd = Math.min(handleTo, tipX);
+  if (reachOut > HANDLE_MIN_TIP) {
+    g += line(
+      "handle",
+      x(FIGURE.handle.from),
+      Y.hand,
+      handleEnd,
+      Y.hand,
+      `stroke="var(--muted)" stroke-width="${FIGURE.handle.width}" stroke-linecap="round"`,
+    );
+  }
+  if (tipX > handleTo) {
+    g += line(
+      "rod",
+      handleTo,
+      Y.hand,
+      tipX,
+      Y.hand,
+      `stroke="var(--fg)" stroke-width="${FIGURE.blank.width}"`,
+    );
+  }
+  // A guide is drawn only where it lies on the blank, clear of the round end of the handle and of the dot of the tip.
+  const guideFrom = handleTo + halfOf(FIGURE.handle.width) + GUIDE_REACH;
+  const guideTo = tipX - FIGURE.tip.r - GUIDE_REACH;
+  for (const share of FIGURE.guide.shares) {
+    const gx = c(handleTo + (tipX - handleTo) * share);
+    if (gx >= guideFrom && gx <= guideTo) {
+      g += `<circle data-part="guide" cx="${gx}" cy="${FIGURE.guide.y}" r="${FIGURE.guide.r}" fill="none" stroke="var(--fg)" stroke-width="${FIGURE.guide.width}"/>`;
+    }
+  }
+  if (reachOut >= REEL_MIN_TIP) {
+    g += `<circle data-part="reel" cx="${x(FIGURE.reel.dx)}" cy="${FIGURE.reel.y}" r="${FIGURE.reel.r}" ${outlined} stroke-width="${FIGURE.reel.width}"/>`;
+  }
+  g += `<circle data-part="tip" cx="${tipX}" cy="${Y.hand}" r="${FIGURE.tip.r}" fill="var(--accent)"/>`;
+  const mark = TRANSDUCER_MARK;
+  g += `<polygon data-part="transducer" points="${c(transducerX - mark.half)},${markTop} ${c(transducerX + mark.half)},${markTop} ${transducerX},${c(markTop + mark.height)}" fill="var(--fg)" stroke-linejoin="round"/>`;
+  const transducerText = "transducer";
+  const transducerEndsRight =
+    transducerX + TRANSDUCER_LABEL_GAP + transducerText.length * LABEL_CHAR_PX > LABEL_LIMIT;
+  g += label(
+    transducerX + (transducerEndsRight ? -TRANSDUCER_LABEL_GAP : TRANSDUCER_LABEL_GAP),
+    c(markTop + mark.height),
+    transducerText,
+    (transducerEndsRight ? ' text-anchor="end"' : "") + halo,
+  );
+  g += label(x0 + 4, Y.title, "Vertical jigging / rod tip reach");
   const tipText = `rod tip ${f.m(r.tip)}`;
-  const tipX = at(r.tip);
-  const endsRight = tipX + 6 + tipText.length * LABEL_CHAR_PX > LABEL_LIMIT;
-  g += label(tipX + (endsRight ? -6 : 6), 92, tipText, endsRight ? ' text-anchor="end"' : "");
-  g += label(x0 + 4, 130, `Zone 1: bottom out to ${f.m(r.zone1)}`);
-  g += label(6, 146, "centreline");
+  const tipEndsRight = tipX + 6 + tipText.length * LABEL_CHAR_PX > LABEL_LIMIT;
+  g += label(
+    tipX + (tipEndsRight ? -6 : 6),
+    Y.tipLabel,
+    tipText,
+    tipEndsRight ? ' text-anchor="end"' : "",
+  );
+  const borderText = `border ${f.m(r.zone1)}`;
+  const borderEndsRight = border + 5 + borderText.length * LABEL_CHAR_PX > LABEL_LIMIT;
+  g += label(
+    border + (borderEndsRight ? -5 : 5),
+    Y.borderLabel,
+    borderText,
+    (borderEndsRight ? ' text-anchor="end"' : "") + halo,
+  );
+  g += label(centreX + 5, Y.centreLabel, "centreline", halo);
+  g += `<rect data-part="key1" x="6" y="${Y.keyOne - 8}" width="8" height="8" fill="var(--bad)" opacity="0.45"/>`;
+  g += label(18, Y.keyOne, ZONE1_LABEL);
+  g += `<rect data-part="key2" x="6" y="${Y.keyTwo - 8}" width="8" height="8" fill="var(--water)" opacity="0.8"/>`;
+  g += label(18, Y.keyTwo, ZONE2_LABEL);
+  g += label(6, Y.note, "depth not to scale", "", "var(--muted)");
   return g;
 }
 
@@ -202,8 +477,26 @@ function localNumber(local: SectionLocal, id: string): number {
 const SHOWN = (text: string): ElementPatch => ({ text, hidden: false });
 const NONE: ElementPatch = { text: "", hidden: true };
 
+/**
+ * The page's formatter for a unit system with the digits and the decimal point
+ * of English, one per system. The figure that the page shows for a length is
+ * read back as a number from this text and not from the text of the page's own
+ * locale, whose digits (ar-EG), decimal mark and minus sign (sv-SE) `Number`
+ * does not read. It is the same figure: `len` rounds to the same decimals in
+ * every locale.
+ */
+const plainByUnit = new Map<string, Formatter>();
+const plain = (f: Formatter): Formatter => {
+  let p = plainByUnit.get(f.system);
+  if (!p) {
+    p = createFormatter("en", f.system);
+    plainByUnit.set(f.system, p);
+  }
+  return p;
+};
+
 /** The figure the page shows for a length in metres, as a number in the unit of the page. */
-const seen = (f: Formatter, metres: number): number => Number(f.len(metres).replace(",", "."));
+const seen = (f: Formatter, metres: number): number => Number(plain(f).len(metres));
 
 /**
  * How far a length reaches past an edge, written in the unit of the page, on
@@ -214,17 +507,22 @@ const seen = (f: Formatter, metres: number): number => Number(f.len(metres).repl
 function pastShown(f: Formatter, metres: number, edge: number): string {
   const d = seen(f, metres) - seen(f, edge);
   if (!(d > 1e-9)) return "";
-  const decimals = f.len(metres).split(/[.,]/)[1]?.length ?? 0;
+  const decimals = plain(f).len(metres).split(".")[1]?.length ?? 0;
   return `${f.num(d, decimals)} ${f.unit}`;
 }
 
-/** The text under the reach figure: how Zone 1 lies against the rod tip. */
+/** The text under the reach figure: where the border of Zone 1 and Zone 2 lies and how the rod tip lies against it. */
 function reachNote(f: Formatter, H: number, r: Reach): string {
-  const head = `At ${f.m(H)} deep, Zone 1 covers the bottom out to ${f.m(r.zone1)} from the transducer`;
+  const head = `At ${f.m(H)} deep, the border between Zone 1 and Zone 2 is ${f.m(r.zone1)} from the transducer`;
+  // A tip shown as under 0 is on the far side of the transducer: none of Zone 1 is under it.
+  if (seen(f, r.tip) < 0)
+    return `${head}; your rod tip is ${f.m(-r.tip)} on the far side of the transducer, so all of Zone 1 is beyond your rod tip.`;
   const beyond = pastShown(f, r.zone1, r.tip);
-  return beyond === ""
-    ? `${head}: all of it is under your rod tip (${f.m(r.tip)}), so no cast reaches it.`
-    : `${head}; your rod tip reaches ${f.m(r.tip)}, so the last ${beyond} of it is beyond your rod tip.`;
+  if (beyond !== "")
+    return `${head}; your rod tip reaches ${f.m(r.tip)}, inside Zone 1, so the last ${beyond} of Zone 1 is beyond your rod tip.`;
+  // Equal figures shown for the tip and the border: the tip is at the border as far as the figures tell.
+  const where = pastShown(f, r.tip, r.zone1) === "" ? "is at it" : "is past it, in Zone 2";
+  return `${head}: your rod tip (${f.m(r.tip)}) ${where}, so all of Zone 1 is under your rod tip.`;
 }
 
 /** The line that puts the reading of the page against the rod tip. */
@@ -242,10 +540,13 @@ function castLine(f: Formatter, H: number, R: number, r: Reach): string {
 function reachRows(f: Formatter, r: Reach): string {
   const beyond = pastShown(f, r.zone1, r.tip);
   return [
-    row("Rod tip, from the centreline", f.m(r.tip)),
-    row("Zone 1 ends (0.75 × depth)", f.m(r.zone1)),
+    row("Rod tip, from the transducer", f.m(r.tip)),
+    row("Border of Zone 1 and Zone 2 (0.75 × depth)", f.m(r.zone1)),
     row("Zone 1 beyond your rod tip", beyond === "" ? "none" : beyond),
-    row("All of Zone 1 is under your rod tip down to about", f.m(r.until)),
+    row(
+      "All of Zone 1 is under your rod tip down to about",
+      seen(f, r.until) > 0 ? f.m(r.until) : "none",
+    ),
   ].join("");
 }
 
@@ -259,11 +560,12 @@ export function mythView(input: MythInput): SectionView {
   const H = input.settings.dep;
   const R = localNumber(local, "ssR");
   const width = localNumber(local, FIELD_BOAT_WIDTH);
+  const transducer = localNumber(local, FIELD_TRANSDUCER);
   const offset = localNumber(local, FIELD_OFFSET);
   const rod = localNumber(local, FIELD_ROD);
   const g = finite(H) && H > 0 ? fold(H, R) : null;
-  const message = reachError(width, offset, rod);
-  const r = reach(H, width, offset, rod);
+  const message = reachError(width, offset, rod, transducer);
+  const r = reach(H, width, offset, rod, transducer);
   return {
     "sketch-myth": { html: g ? foldPath(H, R) : "" },
     "myth-note": g ? SHOWN(foldLabel(f, H, R)) : NONE,

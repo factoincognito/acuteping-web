@@ -20,10 +20,18 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], viewport, colorScheme },
     })),
   ),
-  // Serves the built single file. `npm run test:e2e` builds first.
-  webServer: {
-    command: "npm run preview -- --port 4173 --strictPort",
-    url: "http://localhost:4173",
-    reuseExistingServer: !process.env.CI,
-  },
+  // Serves the built single file, and the preview build (src/features.cjs, docs/design/live-data-providers.md 8)
+  // on its own port. The preview build has every feature that the released page does not. `npm run test:e2e` builds both first.
+  webServer: [
+    {
+      command: "npm run preview -- --port 4173 --strictPort",
+      url: "http://localhost:4173",
+      reuseExistingServer: !process.env.CI,
+    },
+    {
+      command: "npm run preview -- --outDir dist-preview --port 4174 --strictPort",
+      url: "http://localhost:4174",
+      reuseExistingServer: !process.env.CI,
+    },
+  ],
 });

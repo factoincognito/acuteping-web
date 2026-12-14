@@ -7,8 +7,30 @@
  * fields and the style are given.
  */
 import { hash, lerpColor, map2d, mapLive } from "./colour";
-import { deg, marks, NO_VALUE, niceRange, rad, scaleEnd } from "./format";
-import { checkSettings } from "./settings";
+import {
+  axisNumber,
+  blankView,
+  deg,
+  escText,
+  lengthAsIs,
+  marks,
+  NO_VALUE,
+  niceRange,
+  rad,
+  scaleEnd,
+  spansApart,
+  textWidth,
+  thinStep,
+} from "./format";
+import {
+  checkSettings,
+  lengthLimit,
+  MAX_LENGTH,
+  providerFault,
+  type SourceStates,
+  sideAnglesFit,
+  speedWithinLimit,
+} from "./settings";
 import { combined } from "./transducers";
 import type {
   ConeSetting,
@@ -52,6 +74,7 @@ export const KEYS = [
   "ds-len",
   "cap-2d",
   "cap-ds",
+  "scr-err",
 ] as const;
 
 /** The canvas `paintScreen2d` draws on, by id. */
@@ -74,9 +97,6 @@ const FIELD_SECOND = "img-s";
 /** The custom property that names the font of the page's figures. */
 const FONT_DATA = "--font-data";
 
-/** The seconds the screens show when the field holds no time over 0. */
-const SCREEN_SECONDS = 20;
-
 /** The messages of the section that name no value, word for word as the earlier page has them. */
 const textsOf = (unit: string) =>
   ({
@@ -84,6 +104,8 @@ const textsOf = (unit: string) =>
     side: `Enter a side distance of 0 ${unit} or more.`,
     fishDepth: `Enter a fish depth greater than 0 ${unit}.`,
     speed: "Enter a speed in Settings.",
+    sideFar: `Enter a side distance of ${lengthLimit(unit)} or less.`,
+    screenTime: "Enter a screen time greater than 0 s.",
   }) as const;
 
 /** The frame of the two graphs, in the units of their pictures. */
@@ -148,6 +170,50 @@ const MARK_SCALES = {
   },
 } as const;
 
+/** The font size of the numbers on the axes of a graph, which is also the height of a number's box. */
+const AXIS_FONT = 11;
+
+/**
+ * The plate of a depth mark on a screen: it stands 8 above and 6 under the
+ * mark's line and so is 14 high, and the plates of two marks are apart when
+ * their lines are 14 apart. The plate of the word "now" at the top is the
+ * first plate of the column.
+ */
+const MARK_PLATE = { above: 8, below: 6 } as const;
+const NOW_PLATE: readonly [number, number] = [0, 14];
+
+/**
+ * The box of a depth mark's label on a screen `W` wide, for the value written
+ * `text` at the height `y` of its line: the wider of its plate (24 wide,
+ * ending 1 from the edge) and its text (ending 3 from the edge, `textWidth`
+ * wide), so that the text of a mark of four digits, which is wider than the
+ * plate, is inside its box.
+ */
+const markBox = (W: number, y: number, text: string): PlateRect => {
+  const x = Math.min(W - 25, W - 3 - textWidth(text.length, AXIS_FONT));
+  return { x, y: y - MARK_PLATE.above, w: W - 1 - x, h: MARK_PLATE.above + MARK_PLATE.below };
+};
+
+/** The plate of the word "now" on a screen `W` wide, as a box. */
+const NOW_BOX = (W: number): PlateRect => ({
+  x: W - 36,
+  y: NOW_PLATE[0],
+  w: 36,
+  h: NOW_PLATE[1] - NOW_PLATE[0],
+});
+
+/** A plate as a box: where it starts across and down, and its width and height. */
+interface PlateRect {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/** Whether two plates share an area; plates that touch share none. */
+const plateOverlaps = (a: PlateRect, b: PlateRect): boolean =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
 /** The colours of the two screens' lines and labels, which are the same in light and dark. */
 const SCREEN = {
   rangeLine: "rgba(255,255,255,0.15)",
@@ -168,6 +234,8 @@ interface CoverageInput {
   readonly names: Pick<Names, "side" | "down">;
   readonly local: SectionLocal;
   readonly fmt: Formatter;
+  /** The state of the source of the depth and the speed: a provider says No data where a typed field says what to fix. */
+  readonly sources?: SourceStates;
 }
 
 /** What a painter reads of a section's input: as the view, with the style and without the names. */
@@ -199,17 +267,32 @@ interface Frame {
   Y(v: number): number;
 }
 
+/** The values of an axis from 0 to `max` in steps of `step`, summed as the axis sums them. */
+function valuesOf(max: number, step: number): number[] {
+  const list: number[] = [];
+  for (let v = 0; v <= max + 1e-9; v += step) list.push(v);
+  return list;
+}
+
 /**
  * The frame of a graph (`axes`, lines 587 to 597): a line and a number for
  * every `ystep` up to `ymax`, a number for every `xstep` up to `xmax`, and the
- * two captions. A value over `ymax` stands at the top. The numbers up are
- * written with one decimal for a step under 1 and as whole numbers otherwise,
- * the numbers across always as whole numbers, with a decimal point in every
- * locale, as the earlier page writes them. The earlier function also takes the
- * frame, which both its calls give alike (`FRAME`), and a unit for the numbers
- * up, which both give empty.
+ * two captions. A value over `ymax` stands at the top. The numbers are written
+ * by the page's formatter (`axisNumber`): with one decimal for a step under 1,
+ * and otherwise as whole numbers, a value between two whole numbers (a step of
+ * 2.5) with one decimal. The earlier function also takes the frame, which both
+ * its calls give alike (`FRAME`), and a unit for the numbers up, which both
+ * give empty.
+ *
+ * The numbers do not overlap (decision of 2026-12-02). Where the numbers of an
+ * axis at its own step would, the axis is thinned out to a step that is a
+ * multiple of its own (`thinStep`): the lines and numbers that stay are those
+ * the axis had, and `ymax` and the places of everything are what they were. A
+ * number is a box as high as its font and as wide as its characters
+ * (`textWidth`).
  */
 export function axes(
+  f: Formatter,
   xmax: number,
   xstep: number,
   xlab: string,
@@ -220,13 +303,24 @@ export function axes(
   const { width: W, left: L, top: T, bottom: B, right: Rm } = FRAME;
   const X = (v: number): number => L + (v / xmax) * (W - L - Rm);
   const Y = (v: number): number => B - (Math.min(v, ymax) / ymax) * (B - T);
+  const ys = thinStep(ystep, (step) =>
+    spansApart(valuesOf(ymax, step).map((v): [number, number] => [Y(v) + 4 - AXIS_FONT, Y(v) + 4])),
+  );
+  const xs = thinStep(xstep, (step) =>
+    spansApart(
+      valuesOf(xmax, step).map((v): [number, number] => {
+        const half = textWidth(axisNumber(f, v, step).length, AXIS_FONT) / 2;
+        return [X(v) - half, X(v) + half];
+      }),
+    ),
+  );
   let g = "";
-  for (let yv = 0; yv <= ymax + 1e-9; yv += ystep) {
+  for (const yv of valuesOf(ymax, ys)) {
     g += `<line x1="${L}" x2="${W - Rm}" y1="${Y(yv)}" y2="${Y(yv)}" stroke="var(--line)" stroke-width="${yv === 0 ? 1.2 : 0.6}"/>`;
-    g += `<text x="${L - 6}" y="${Y(yv) + 4}" text-anchor="end" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${ystep < 1 ? yv.toFixed(1) : Math.round(yv)}</text>`;
+    g += `<text x="${L - 6}" y="${Y(yv) + 4}" text-anchor="end" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${axisNumber(f, yv, ys)}</text>`;
   }
-  for (let xv = 0; xv <= xmax + 1e-9; xv += xstep) {
-    g += `<text x="${X(xv)}" y="${B + 16}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${Math.round(xv)}</text>`;
+  for (const xv of valuesOf(xmax, xs)) {
+    g += `<text x="${X(xv)}" y="${B + 16}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${axisNumber(f, xv, xs)}</text>`;
   }
   g += `<text x="${(L + W - Rm) / 2}" y="${B + 32}" text-anchor="middle" font-size="11" fill="var(--muted)">${xlab}</text>`;
   g += `<text x="4" y="${T}" font-size="11" fill="var(--muted)" dominant-baseline="hanging">${ylab}</text>`;
@@ -242,12 +336,15 @@ export function stepOf(max: number, system: UnitSystem = "metric"): number {
   return WIDTH_STEP_BEYOND[system];
 }
 
-/** Which check of Settings stops the section: the depth, the 2D angles, the down imaging angles, or none. */
-type Fault = "" | "dep" | "a2d" | "ads";
+/** Which check of Settings stops the section: the depth, the 2D, down imaging or side imaging angles, or none. */
+type Fault = "" | "dep" | "a2d" | "ads" | "ass";
 
 /**
  * The check of Settings that stops the section (`renderVS`, line 707): the
- * first of the depth, the 2D angles and the down imaging angles that fails.
+ * first of the depth, the 2D angles, the down imaging angles and the angles of
+ * side imaging that fails. The table of frequencies lists the side fans, so it
+ * holds only angles that Settings accepts (decision of 2026-12-02); the
+ * thickness of side imaging, which the section does not use, does not stop it.
  * The angles of a sonar that is not ticked are not checked, as Settings does
  * not check them.
  */
@@ -255,7 +352,8 @@ function faultOf(a: Settings, eq: Equipment): Fault {
   const E = checkSettings(a, eq);
   if (E.dep) return "dep";
   if (E.a2d) return "a2d";
-  return E.ads ? "ads" : "";
+  if (E.ads) return "ads";
+  return eq.ss && !sideAnglesFit(a) ? "ass" : "";
 }
 
 /**
@@ -316,7 +414,7 @@ function behindPicture(
     yy += 28;
   };
   if (on2) dim(hw2, "var(--c2d)", `2D ${f.m(2 * hw2)}`);
-  if (onS) dim(hws, "var(--cds)", `${down} ${f.m(2 * hws)}`);
+  if (onS) dim(hws, "var(--cds)", `${escText(down)} ${f.m(2 * hws)}`);
   g += `<text x="${cx + 8}" y="${(ty + yb) / 2}" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${f.m(d)}</text>`;
   return { attrs: { viewBox: `0 0 320 ${Math.ceil(yy - 4)}` }, html: g };
 }
@@ -336,8 +434,11 @@ function widthGraph(f: Formatter, depth: number, t2: number, ts: number, eq: Equ
   const xmax = Math.max(axis.least, niceRange(d * 1.5));
   const ymax0 = 2 * xmax * Math.tan(rad(Math.max(on2 ? t2 : 0, onS ? ts : 0) / 2));
   const ys = stepOf(ymax0, f.system);
-  const ymax = Math.ceil(ymax0 / ys) * ys;
+  // The axis is at least one step high: with neither sonar ticked there is no width, and the
+  // frame divides by the height of the axis.
+  const ymax = Math.max(Math.ceil(ymax0 / ys) * ys, ys);
   const ax = axes(
+    f,
     xmax,
     xmax <= axis.least ? axis.step : axis.stepBeyond,
     `Depth (${f.unit})`,
@@ -370,8 +471,7 @@ function widthGraph(f: Formatter, depth: number, t2: number, ts: number, eq: Equ
  * so. The note starts with the label and the note of the transducers chosen
  * (`PC`, line 188), which are read from the two choices `img-p` and `img-s`;
  * a choice that is not given is no choice, which is the first preset. The
- * angles of side imaging are written as they are: the section has no check for
- * them.
+ * angles of side imaging are checked before the table is written (`faultOf`).
  */
 function frequencyView(
   f: Formatter,
@@ -395,10 +495,10 @@ function frequencyView(
     let w = `${f.m(2 * d * Math.tan(rad(an / 2)))}`;
     let e = `${f.num((1 / Math.cos(rad(an / 2)) - 1) * 100, 1)}%`;
     if (q.side) {
-      w = q.c.r ? `max ${f.mNum(q.c.r, 0)} out` : NO_VALUE;
+      w = q.c.r ? `max ${lengthAsIs(f, q.c.r)} out` : NO_VALUE;
       e = NO_VALUE;
     }
-    h += `<tr><td class="n">${q.c.f}</td><td>${q.mode}</td><td class="n"${mod ? ' style="color:var(--accent)"' : ""}>${f.num(an, 0)}°${mod ? "*" : ""}</td><td class="n">${w}</td><td class="n">${e}</td></tr>`;
+    h += `<tr><td class="n">${q.c.f}</td><td>${escText(q.mode)}</td><td class="n"${mod ? ' style="color:var(--accent)"' : ""}>${f.num(an, 0)}°${mod ? "*" : ""}</td><td class="n">${w}</td><td class="n">${e}</td></tr>`;
   }
   const p = combined(localChoice(local, FIELD_FIRST), localChoice(local, FIELD_SECOND));
   const changed = rows.some((q) => q.c.a !== q.c.def) ? " * your value, not the preset's." : "";
@@ -411,20 +511,59 @@ function frequencyView(
 }
 
 /**
+ * The words for something the graph of a target off to the side leaves off
+ * (decision of 2026-12-02): `what` is off the graph, to the right, since the
+ * graph reaches 40° from straight down and nothing is at a negative angle.
+ * They stand on line `line` of the labels, written as the label of an edge at
+ * the graph's right end `x` (to the left of it, at the same places), so that the
+ * label of an edge that stays keeps the line it had, and a halo in the colour
+ * of the page keeps them legible over the lines under them.
+ */
+function leftOffWords(x: number, line: number, what: string): string {
+  return `<text x="${x - 5}" y="${24 + line * 14}" text-anchor="end" font-size="11" fill="var(--fg)" stroke="var(--surface)" stroke-width="3" paint-order="stroke">${escText(leftOffText(what))}</text>`;
+}
+
+/** What the words for `what` say, which the graph writes and its label repeats. */
+const leftOffText = (what: string): string => `${what}: off the graph to the right`;
+
+/**
+ * What the markup says the graph of a target off to the side is (`index.html`,
+ * the `aria-label` of `off-graph`). It never lists what the graph leaves off.
+ */
+const OFFSET_GRAPH_LABEL =
+  "How much too deep a target is drawn, in percent, versus its angle from straight down";
+
+/**
+ * The label of that graph: what the markup says it is, and one sentence for
+ * each of the words the graph writes for what it leaves off, in their order,
+ * so that a reader of the label loses nothing the words say. It is written
+ * every time, because the label of an earlier view must not stand over a
+ * graph without those words. The words are written as they are: the value of
+ * an attribute is not parsed as markup, so no `&` or quote is escaped.
+ */
+const offsetGraphLabel = (words: readonly string[]): string =>
+  [OFFSET_GRAPH_LABEL, ...words.map(leftOffText)].join(". ");
+
+/**
  * The graph of a target off to the side (`drawOff`, lines 634 to 647): by how
  * many per cent a target is drawn too deep at each angle from straight down,
  * the edge of each sonar that is ticked, where it lies inside the graph, and
  * the target's mark at `alpha` degrees, or none for `null` and beyond the
- * graph.
+ * graph. An edge or a mark beyond the graph is not drawn and is named in words
+ * (`leftOffWords`): an edge on the line of its label, the mark on the line
+ * after the last edge's. Gives the graph and, for its label
+ * (`offsetGraphLabel`), what it names, in the order of the words.
  */
 function offsetGraph(
+  f: Formatter,
   t2: number,
   ts: number,
   alpha: number | null,
   eq: Equipment,
   down: string,
-): string {
+): { readonly html: string; readonly off: readonly string[] } {
   const ax = axes(
+    f,
     OFFSET_GRAPH.angle,
     OFFSET_GRAPH.angleStep,
     "Angle from straight down (°)",
@@ -433,6 +572,7 @@ function offsetGraph(
     "%",
   );
   let g = ax.g;
+  const off: string[] = [];
   let p = "";
   for (let k = 0; k <= 80; k++) {
     const an = k * 0.5;
@@ -443,27 +583,73 @@ function offsetGraph(
   if (eq["2d"]) edges.push([t2 / 2, "var(--c2d)", "2D edge"]);
   if (eq.ds) edges.push([ts / 2, "var(--cds)", `${down} edge`]);
   for (const [i, e] of edges.entries()) {
-    if (e[0] > OFFSET_GRAPH.angle) continue;
+    if (e[0] > OFFSET_GRAPH.angle) {
+      g += leftOffWords(ax.X(OFFSET_GRAPH.angle), i, e[2]);
+      off.push(e[2]);
+      continue;
+    }
     g += `<line x1="${ax.X(e[0])}" x2="${ax.X(e[0])}" y1="${FRAME.top}" y2="${FRAME.bottom}" stroke="${e[1]}" stroke-width="1.5" stroke-dasharray="4 3"/>`;
     const right = ax.X(e[0]) < 250;
-    g += `<text x="${ax.X(e[0]) + (right ? 5 : -5)}" y="${24 + i * 14}" text-anchor="${right ? "start" : "end"}" font-size="11" fill="var(--fg)">${e[2]}</text>`;
+    g += `<text x="${ax.X(e[0]) + (right ? 5 : -5)}" y="${24 + i * 14}" text-anchor="${right ? "start" : "end"}" font-size="11" fill="var(--fg)">${escText(e[2])}</text>`;
   }
-  if (alpha !== null && alpha <= OFFSET_GRAPH.angle) {
-    g += `<circle cx="${ax.X(alpha)}" cy="${ax.Y((1 / Math.cos(rad(alpha)) - 1) * 100)}" r="5" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>`;
+  if (alpha !== null) {
+    if (alpha <= OFFSET_GRAPH.angle) {
+      g += `<circle cx="${ax.X(alpha)}" cy="${ax.Y((1 / Math.cos(rad(alpha)) - 1) * 100)}" r="5" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>`;
+    } else {
+      g += leftOffWords(ax.X(OFFSET_GRAPH.angle), edges.length, "Target mark");
+      off.push("Target mark");
+    }
   }
-  return g;
+  return { html: g, off };
 }
+
+/** The seven results of a target off to the side. */
+const TARGET_RESULTS = [
+  "o-shown",
+  "o-err",
+  "o-ang",
+  "o-in2d",
+  "o-inds",
+  "o-max2d",
+  "o-maxds",
+] as const;
+
+/** What the target writes while its message shows: a dash for each result. */
+const TARGET_BLANK = blankView({ dash: TARGET_RESULTS });
+
+/**
+ * What the section writes while a check of Settings stops it, besides its
+ * message: the two widths and every result of the target and of the fish are
+ * dashes, the pictures, the graphs and the table are empty (`cov-svg` with the
+ * `viewBox` its markup gives it), the note and the captions have no text, and
+ * the messages of the target and of the fish are gone with the fish's block.
+ * The graph of the target has the label its markup gives it, which holds
+ * nothing the graph of an earlier view left off.
+ */
+const SETTINGS_BLANK: SectionView = {
+  ...blankView({
+    dash: ["o-cone", "o-fan", ...TARGET_RESULTS, "a-top", "a-end", "a-h", "a-len", "ds-len"],
+    clear: ["fq-note", "cap-2d", "cap-ds"],
+    empty: ["cov-graph", "fq-table"],
+    boxes: { "cov-svg": "0 0 320 200" },
+    quiet: ["off-err", "arch-err", "scr-err"],
+    hide: ["arch-res"],
+  }),
+  "off-graph": { html: "", attrs: { "aria-label": OFFSET_GRAPH_LABEL } },
+};
 
 /**
  * A target off to the side (`renderVS`, lines 716 to 729): where it is drawn,
  * by how much too deep, its angle from straight down, whether it is inside
  * each beam, the worst case at each beam's edge, and the graph. Reads the
- * fields `z` and `x`. With a depth that is not over 0 or a side distance that
- * is not 0 or more, the message is shown, the depth drawn is a dash, the graph
- * has no mark, and the six results keep what they had.
+ * fields `z` and `x`. With a depth that is not over 0 or is below the bottom
+ * `dep` (a target on the bottom is accepted), or a side distance that is not 0
+ * or more, the message is shown, the seven results are dashes (`TARGET_BLANK`)
+ * and the graph has no mark.
  */
 function offsetView(
   f: Formatter,
+  dep: number,
   t2: number,
   ts: number,
   eq: Equipment,
@@ -475,7 +661,9 @@ function offsetView(
   const x = localNumber(local, FIELD_TARGET_SIDE);
   let offErr = "";
   if (!(z > 0)) offErr = textsOf(f.unit).targetDepth;
+  else if (z > dep) offErr = `The target has to be at or above the bottom (${f.m(dep)}).`;
   else if (!(x >= 0)) offErr = textsOf(f.unit).side;
+  else if (x > MAX_LENGTH) offErr = textsOf(f.unit).sideFar;
   view["off-err"] = shownIn(offErr);
   let alpha: number | null = null;
   if (offErr === "") {
@@ -496,19 +684,23 @@ function offsetView(
     view["o-maxds"] = {
       text: `${f.m(z / Math.cos(rad(ts / 2)) - z)} (${f.num((1 / Math.cos(rad(ts / 2)) - 1) * 100, 1)}%)`,
     };
-  } else view["o-shown"] = { text: NO_VALUE };
-  view["off-graph"] = { html: offsetGraph(t2, ts, alpha, eq, down) };
+  } else Object.assign(view, TARGET_BLANK);
+  const graph = offsetGraph(f, t2, ts, alpha, eq, down);
+  view["off-graph"] = { html: graph.html, attrs: { "aria-label": offsetGraphLabel(graph.off) } };
   return view;
 }
 
+/** Whether the screen time is a number over 0 (the field `scrT`). */
+const screenTimeOk = (local: SectionLocal): boolean => localNumber(local, FIELD_SCREEN_TIME) > 0;
+
 /** What is wrong with the fish: its depth, that it is not above the bottom, its side distance, the speed, or nothing. */
-type FishFault = "" | "depth" | "bottom" | "side" | "speed";
+type FishFault = "" | "depth" | "bottom" | "side" | "sideFar" | "speed";
 
 /** The fish that passes under the boat, as its fields and Settings give it. */
 interface Fish {
   /** Its depth, in metres. */
   readonly zf: number;
-  /** Its distance to the side of the track, in metres, to either side. */
+  /** Its distance to the side of the track, in metres. */
   readonly y: number;
   /** The speed of the boat, in metres a second. */
   readonly v: number;
@@ -517,41 +709,61 @@ interface Fish {
 
 /**
  * The fish (`renderVS`, lines 731 and 732): reads the fields `zf` and `y`, and
- * the speed of Settings. A distance to the other side is the same distance.
- * The first of its four checks that fails is its fault.
+ * the speed of Settings. A distance to the side is 0 or more: one under 0 is
+ * refused, not taken as its absolute value (decision of 2026-12-02). The first
+ * of its checks that fails is its fault.
  */
 function fishOf(a: Settings, local: SectionLocal): Fish {
   const zf = localNumber(local, FIELD_FISH_DEPTH);
-  const y = Math.abs(localNumber(local, FIELD_FISH_SIDE));
+  const y = localNumber(local, FIELD_FISH_SIDE);
   const v = a.ms;
   let fault: FishFault = "";
   if (!(zf > 0)) fault = "depth";
   else if (!(zf < a.dep)) fault = "bottom";
   else if (!(y >= 0)) fault = "side";
-  else if (!(v > 0)) fault = "speed";
+  else if (y > MAX_LENGTH) fault = "sideFar";
+  else if (!(v > 0) || !speedWithinLimit(a)) fault = "speed";
   return { zf, y, v, fault };
 }
 
 /**
+ * The five results of the fish: four of the 2D screen and one of down imaging.
+ * Their rows are hidden by the page for a sonar that is not ticked.
+ */
+const ARCH_RESULTS = ["a-top", "a-end", "a-h", "a-len", "ds-len"] as const;
+
+/** What the fish writes while its message shows: a dash for each result. */
+const ARCH_BLANK = blankView({ dash: ARCH_RESULTS });
+
+/**
  * A fish passing under the boat (`renderVS`, lines 731 to 747): where the top
  * and the ends of its arch are drawn on the 2D screen, how long it is in the
- * cone and how long in the fan. While the fish is wrong the message is shown
- * and the results are hidden and keep what they had.
+ * cone and how long in the fan. While the fish is wrong the message is shown,
+ * the block of results is hidden and its five results are dashes
+ * (`ARCH_BLANK`), so that none of the last good fish's values stands.
  */
-function archView(f: Formatter, a: Settings, t2: number, ts: number, fish: Fish): SectionView {
+function archView(
+  f: Formatter,
+  a: Settings,
+  t2: number,
+  ts: number,
+  fish: Fish,
+  sources?: SourceStates,
+): SectionView {
   const { zf, y, v, fault } = fish;
   const messages: Readonly<Record<FishFault, string>> = {
     "": "",
     depth: textsOf(f.unit).fishDepth,
     bottom: `The fish has to be above the bottom (${f.m(a.dep)}).`,
     side: textsOf(f.unit).side,
-    speed: textsOf(f.unit).speed,
+    sideFar: textsOf(f.unit).sideFar,
+    speed: providerFault(sources, "sog", a.ms) ?? textsOf(f.unit).speed,
   };
   const view: Record<string, ElementPatch> = {
     "arch-err": shownIn(messages[fault]),
     "arch-res": { hidden: fault !== "" },
   };
-  if (fault !== "") return view;
+  if (fault !== "") return Object.assign(view, ARCH_BLANK);
   const lim = zf * Math.tan(rad(t2 / 2));
   if (y > lim) {
     view["a-top"] = { text: "no arch, fish outside the cone" };
@@ -576,45 +788,85 @@ function archView(f: Formatter, a: Settings, t2: number, ts: number, fish: Fish)
   return view;
 }
 
+/** The rows that hold values worked out from the 2D angles. */
+const ROWS_2D = [
+  "o-cone",
+  "o-in2d",
+  "o-max2d",
+  "a-top",
+  "a-end",
+  "a-h",
+  "a-len",
+  "cap-2d",
+] as const;
+
+/** The rows that hold values worked out from the down imaging angles and thickness. */
+const ROWS_DS = ["o-fan", "o-inds", "o-maxds", "ds-len", "cap-ds"] as const;
+
+/** The view with a dash in each of the rows `ids` that it writes; a row it does not write keeps what it had. */
+function dashed(view: SectionView, ids: readonly string[]): SectionView {
+  const out: Record<string, ElementPatch> = { ...view };
+  for (const id of ids) if (id in out) out[id] = { text: NO_VALUE };
+  return out;
+}
+
 /**
  * What the 2D and DownScan section writes (`renderVS`, lines 706 to 754, and
  * the functions it calls). Reads of `settings` what the checks of Settings
  * read and the speed `ms`, of `eq` the flags `ss`, `2d`, `ds` and `at`, of
  * `ui` the frequencies `f2d` and `fds`, of `names` the names `side` and
- * `down`, of `local` the fields `z`, `x`, `zf` and `y` as numbers and the
+ * `down`, of `local` the fields `z`, `x`, `zf`, `y` and `scrT` as numbers and the
  * choices `img-p` and `img-s`, and `fmt`.
  *
- * The message of the section is always written. While the depth of Settings
- * fails, or the angles of 2D or of down imaging while that sonar is ticked,
- * nothing else is. The values of a sonar that is not ticked are written as
- * they are, also where its angle is no number: the page hides their rows. An
- * element that is not written keeps what it had.
+ * The message of the section and the one of the screen time are always
+ * written. While the depth of Settings fails, or the angles of 2D, of down
+ * imaging or of side imaging while that sonar is ticked, the rest is written
+ * as `SETTINGS_BLANK` has it. The rows of a sonar that is not ticked are hidden
+ * by the page and its angles are not checked; they hold its values as they are
+ * where its angles are ones Settings accept, and a dash where they are not (no
+ * number, or outside the limits). An element that is not written keeps what it had.
  */
 export function coverageView(input: CoverageInput): SectionView {
   const { settings: a, eq, ui, names, local, fmt: f } = input;
   const fault = faultOf(a, eq);
   if (fault !== "") {
-    const bad = { dep: "depth", a2d: "2D angles", ads: `${names.down} angles` } as const;
-    return { "vs-serr": shownIn(`Fix the ${bad[fault]} in Settings.`) };
+    const bad = {
+      dep: "depth",
+      a2d: "2D angles",
+      ads: `${names.down} angles`,
+      ass: `${names.side} angles`,
+    } as const;
+    const said = fault === "dep" ? providerFault(input.sources, "depth", a.ms) : undefined;
+    return {
+      ...SETTINGS_BLANK,
+      "vs-serr": shownIn(said ?? `Fix the ${bad[fault]} in Settings.`),
+    };
   }
   const d = a.dep;
   const { c2, cd } = chosen(a, ui);
   const t2 = c2.a;
   const ts = cd.a;
-  return {
+  // What Settings would say of each sonar's angles were it ticked: for one that is not ticked, a
+  // refusal means that its rows hold a dash.
+  const wrong = checkSettings(a, { ...eq, "2d": true, ds: true });
+  const view: SectionView = {
     "vs-serr": shownIn(""),
     "o-cone": { text: `${f.m(2 * d * Math.tan(rad(t2 / 2)))} across` },
     "o-fan": { text: `${f.m(2 * d * Math.tan(rad(ts / 2)))} wide` },
     "cov-svg": behindPicture(f, d, t2, ts, eq, names.down),
     "cov-graph": { html: widthGraph(f, d, t2, ts, eq) },
     ...frequencyView(f, a, d, eq, names, local),
-    ...offsetView(f, t2, ts, eq, names.down, local),
-    ...archView(f, a, t2, ts, fishOf(a, local)),
+    ...offsetView(f, d, t2, ts, eq, names.down, local),
+    ...archView(f, a, t2, ts, fishOf(a, local), input.sources),
+    "scr-err": shownIn(screenTimeOk(local) ? "" : textsOf(f.unit).screenTime),
     "cap-2d": { text: `2D sonar ${c2.n ? `${c2.n} ` : ""}${c2.f}, ${f.num(t2, 0)}° cone` },
     "cap-ds": {
       text: `${names.down} ${cd.f}, ${f.num(ts, 0)}° fan, ${f.num(a.dst, 1)}° thick`,
     },
   };
+  const blank2d = !eq["2d"] && wrong.a2d !== "" ? ROWS_2D : [];
+  const blankDs = !eq.ds && wrong.ads !== "" ? ROWS_DS : [];
+  return dashed(view, [...blank2d, ...blankDs]);
 }
 
 /** The two screens, by the equipment key of their sonar. */
@@ -633,21 +885,24 @@ function markStep(f: Formatter, range: number): number {
  * the beam of the chosen frequency sees them over the screen time, the fish as
  * an arch on the 2D screen and as a mark on the down imaging screen, the depth
  * marks, and the labels of the fish and of the bottom. Draws at the size the
- * canvas has. Nothing is drawn while the section is stopped by a check of
- * Settings, or when the screen's sonar is not ticked; while the fish is wrong
+ * canvas has. The canvas is cleared while the section is stopped by a check of
+ * Settings, and nothing is drawn when the screen's sonar is not ticked; while the fish is wrong
  * the screen is drawn without it.
  */
 function paintScreen(kind: Kind, surface: Surface, input: ScreenInput): void {
   const { settings: a, eq, local, fmt: f } = input;
-  if (faultOf(a, eq) !== "") return;
+  if (faultOf(a, eq) !== "") {
+    surface.ctx.clearRect(0, 0, surface.width, surface.height);
+    return;
+  }
   const { c2, cd } = chosen(a, input.ui);
   if (!eq[kind]) return;
   const is2d = kind === "2d";
   const d = a.dep;
   const { zf, y, v, fault } = fishOf(a, local);
-  const fishOk = fault === "";
-  let T = localNumber(local, FIELD_SCREEN_TIME);
-  if (!(T > 0)) T = SCREEN_SECONDS;
+  // Without a screen time over 0 the fish has no place on the screen: it is drawn without it.
+  const fishOk = fault === "" && screenTimeOk(local);
+  const T = localNumber(local, FIELD_SCREEN_TIME);
   const R = f.metres(niceRange(f.shown(Math.max(d * 1.25, d + 2))));
   const ctx = surface.ctx;
   const W = surface.width;
@@ -707,8 +962,25 @@ function paintScreen(kind: Kind, surface: Surface, input: ScreenInput): void {
   }
   ctx.putImageData(img, 0, 0);
   ctx.font = `11px ${input.theme.colours[FONT_DATA] ?? ""}`;
+  const shown = Math.sqrt(zf * zf + y * y);
+  const visible = y <= zf * Math.tan(half);
+  const fishText = {
+    lab: visible ? `fish ${f.m(shown)}` : "fish outside the beam",
+    ly: visible ? py(shown) - 12 : py(zf),
+  };
+  const fishPlate = fishOk
+    ? { x: W / 2 + 6, y: fishText.ly - 11, w: textWidth(fishText.lab.length, 11) + 8, h: 15 }
+    : null;
   const shownR = scaleEnd(f, R);
-  const stp = markStep(f, shownR);
+  const stp = thinStep(markStep(f, shownR), (step) =>
+    spansApart([
+      NOW_PLATE,
+      ...marks(f, step, shownR, step, false).map(({ at }): [number, number] => [
+        py(at) - MARK_PLATE.above,
+        py(at) + MARK_PLATE.below,
+      ]),
+    ]),
+  );
   ctx.textAlign = "right";
   for (const { value, at } of marks(f, stp, shownR, stp, false)) {
     ctx.strokeStyle = SCREEN.rangeLine;
@@ -718,15 +990,19 @@ function paintScreen(kind: Kind, surface: Surface, input: ScreenInput): void {
     ctx.lineTo(W - 26, py(at));
     ctx.stroke();
     ctx.setLineDash([]);
+    // The fish's text stays over a mark's number: a mark whose box it covers keeps its line.
+    if (fishPlate && plateOverlaps(fishPlate, markBox(W, py(at), String(value)))) continue;
     ctx.fillStyle = SCREEN.markUnder;
-    ctx.fillRect(W - 25, py(at) - 8, 24, 14);
+    ctx.fillRect(W - 25, py(at) - MARK_PLATE.above, 24, MARK_PLATE.above + MARK_PLATE.below);
     ctx.fillStyle = SCREEN.text;
     ctx.fillText(String(value), W - 3, py(at) + 4);
   }
-  ctx.fillStyle = SCREEN.markUnder;
-  ctx.fillRect(W - 36, 0, 36, 14);
-  ctx.fillStyle = SCREEN.text;
-  ctx.fillText("now", W - 4, 11);
+  if (!(fishPlate && plateOverlaps(fishPlate, NOW_BOX(W)))) {
+    ctx.fillStyle = SCREEN.markUnder;
+    ctx.fillRect(W - 36, NOW_PLATE[0], 36, NOW_PLATE[1] - NOW_PLATE[0]);
+    ctx.fillStyle = SCREEN.text;
+    ctx.fillText("now", W - 4, 11);
+  }
   ctx.strokeStyle = SCREEN.centreLine;
   ctx.setLineDash([3, 4]);
   ctx.beginPath();
@@ -735,10 +1011,7 @@ function paintScreen(kind: Kind, surface: Surface, input: ScreenInput): void {
   ctx.stroke();
   ctx.setLineDash([]);
   if (fishOk) {
-    const shown = Math.sqrt(zf * zf + y * y);
-    const visible = y <= zf * Math.tan(half);
-    const lab = visible ? `fish ${f.m(shown)}` : "fish outside the beam";
-    const ly = visible ? py(shown) - 12 : py(zf);
+    const { lab, ly } = fishText;
     ctx.textAlign = "left";
     const tw = ctx.measureText(lab).width;
     ctx.fillStyle = SCREEN.labelUnder;

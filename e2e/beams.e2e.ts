@@ -591,6 +591,51 @@ test.describe("the 3D view", () => {
     await keeps("the angle question is answered with OK");
   });
 
+  test("the units, the tabs, Quick Boat and Full Lab, a pin, a long explanation and the two boxes of the hero card keep the view", async ({
+    page,
+  }) => {
+    await page.locator("#allb-all").click();
+    const keeps = await keepsAfterDrawing(page);
+    // The units change what the view writes, so the check follows the way back.
+    await page.locator('[data-units="imperial"]').click();
+    await page.locator('[data-units="metric"]').click();
+    await keeps("the units are changed and changed back");
+    await openSection(page, "set");
+    await page.locator("#units").selectOption("imperial");
+    await page.locator("#units").selectOption("metric");
+    await openSection(page, "cmp");
+    await keeps("the choice of the units is changed and changed back");
+    // The tabs, by the pointer and by the keys.
+    await openSection(page, "set");
+    await openSection(page, "cmp");
+    await keeps("the tabs are chosen");
+    await page.locator("#tab-cmp").focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
+    await openSection(page, "cmp");
+    await keeps("the tabs are walked with the arrow keys");
+    // The card of the view is pinned and unpinned, and the page is put in Quick Boat and back.
+    const star = page.locator("#sec-cmp details.sub:has(#b3d) .star");
+    await star.click();
+    await star.click();
+    await keeps("the card of the view is pinned and unpinned");
+    await page.locator('.modesw [data-mode="quick"]').click();
+    await page.locator('.modesw [data-mode="lab"]').click();
+    await openSection(page, "cmp");
+    await keeps("the page is put in Quick Boat and back in Full Lab");
+    // A long explanation and the hero card's boxes write nothing the view reads.
+    await page.evaluate(() => (document.querySelector(".proseq") as HTMLElement).click());
+    await expect(page.locator("#help-dlg")).toHaveJSProperty("open", true);
+    await keeps("the question mark of a long explanation is pressed");
+    await page.keyboard.press("Escape");
+    for (const box of ["#hero-dep", "#hero-ssr"]) {
+      await page.locator(box).evaluate((input) => {
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await keeps(`${box} is written`);
+    }
+  });
+
   test("lets go of the view when the browser takes the pointer away", async ({ page }) => {
     const { x, y } = await centre(page);
     await page.mouse.move(x, y);
@@ -766,6 +811,23 @@ test.describe("the choice of beams", () => {
     await expect(card.locator("button[data-tosel]")).toHaveText("Change");
   });
 
+  test("a button of a card that has no choice of beams does not claim to expand anything", async ({
+    page,
+  }) => {
+    const card = page.locator('details[data-sub="side"]');
+    const other = page.locator('details[data-sub="fp"] button[data-tosel]');
+    await card.locator("[data-inlsel]").evaluate((choice) => choice.remove());
+    // Any change of a field draws the legends again.
+    await page.locator("#dep").fill("11");
+    await settled(page);
+    const change = card.locator("button[data-tosel]");
+    await expect(change).toHaveCount(1);
+    await expect(change).toHaveText("Change");
+    expect(await change.getAttribute("aria-expanded")).toBeNull();
+    // A card with a choice says whether it is open, as before.
+    await expect(other).toHaveAttribute("aria-expanded", "false");
+  });
+
   test("an open choice shows its chips as Clear all, Select all and another transducer leave them", async ({
     page,
   }) => {
@@ -783,11 +845,11 @@ test.describe("the choice of beams", () => {
     await page.locator("#allb-all").click();
     await expect(page.locator(`${side} [data-cnt]`)).toHaveText("11 of 11 shown");
     expect(await chips(page, side)).toEqual(first.map((chip) => chip.replace(/:.*/, ":true")));
-    // A second transducer has three beams more: the open choice offers them.
+    // A second transducer has six beams more, a shared frequency for each transducer: the open choice offers them.
     await page.locator("#img-s").selectOption("lowrance_nose");
-    await expect(page.locator(`${side} [data-cnt]`)).toHaveText("13 of 14 shown");
+    await expect(page.locator(`${side} [data-cnt]`)).toHaveText("16 of 17 shown");
     const more = await chips(page, "#allb-chips");
-    expect(more).toHaveLength(14);
+    expect(more).toHaveLength(17);
     expect(await chips(page, side)).toEqual(more);
     // A choice that is not open is filled when it opens.
     await page.locator('details[data-sub="fp"] button[data-tosel]').click();
@@ -859,5 +921,35 @@ test.describe("the choice of beams", () => {
     await settled(page);
     await settled(page);
     expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  });
+});
+
+test.describe("a flat mount whose slice passes straight down", () => {
+  test("is written as the band ahead and the band behind, with no negative distance, under the footprints and under the beams", async ({
+    page,
+  }) => {
+    await openSection(page, "set");
+    // the slice of 18° the page starts with, from 80.9° to 98.9°
+    await page.locator("#atsb").fill("89.9");
+    await page.locator("#atsb").dispatchEvent("change");
+    await openSection(page, "cmp");
+    const scout = page.locator("#fp-res div", { hasText: "Scout" });
+    await expect(scout.first()).toContainText(
+      "a band of bottom across 135°, 0.00 to 1.6 m out ahead and 0.00 to 1.6 m out behind (horizontally)",
+    );
+    await expect(scout.last()).toContainText(
+      "a band of bottom across 270°, 0.00 to 1.6 m out ahead and 0.00 to 1.6 m out behind (horizontally)",
+    );
+    await expect(page.locator("#fp-res")).not.toContainText(/[-−]\d/);
+    await openSection(page, "at");
+    await expect(page.locator("#bvS-t")).toHaveText(
+      "Hits the bottom in a band 0.00 to 1.6 m out ahead of the transducer and 0.00 to 1.6 m out behind it, across 135°. Top-view width to scale.",
+    );
+    await expect(page.locator("#sc-f")).toContainText(
+      "the slice covers 80.9° to 90.0° ahead and 81.1° to 90.0° behind",
+    );
+    for (const id of ["#bvS-t", "#bvW-t", "#sc-f"]) {
+      await expect(page.locator(id)).not.toContainText(/[-−]\d/);
+    }
   });
 });

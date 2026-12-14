@@ -6,6 +6,7 @@
  * that cannot even be reached fails inside the calls, where it is caught.
  */
 import { FIRST_TAB } from "./labtabs";
+import { hasOwn } from "./own";
 import { DEFAULT_MODE, FIRST_PINS } from "./quickboat";
 import type { FieldRestore, SavedField, SavedState, StateStorage, UiState } from "./types";
 
@@ -41,43 +42,53 @@ export const UI_DEFAULTS: Readonly<Omit<UiState, "sub">> = {
     live: true,
     livel: true,
   },
-  fp: {
-    cone0: true,
-    cone1: true,
-    down0: true,
-    down1: true,
-    down2: false,
-    live: false,
-    livel: false,
-  },
   mode: DEFAULT_MODE,
   pins: FIRST_PINS,
   tab: FIRST_TAB,
 };
 
+/**
+ * The values a saved choice may have: those the page's own buttons stand for (`data-v` in
+ * `index.html`; a test compares the two). A saved value that is none of them is ignored and the
+ * field shows its default, which is `UI_DEFAULTS`' (the Decision of 2026-12-02). The three
+ * frequency choices (`ssf`, `f2d`, `fds`) are not here: their values depend on the transducer
+ * (`frequencyChoice` in `transducers.ts`).
+ */
+export const CHOICES = {
+  lsB: ["flat", "rock", "up", "down", "drop", "wave"],
+  lsA: ["low", "steep"],
+  ssMode: ["bottom", "susp"],
+  db: ["ss", "vs"],
+} as const satisfies Readonly<Partial<Record<keyof UiState, readonly string[]>>>;
+
 /** What was read from the storage, before anything is known about its shape. */
 type Loose = Record<string, unknown>;
-
-/**
- * Line 30 to 33: a default that is a group fills in the entries the saved
- * group lacks, after replacing a saved value that is no group by an empty one;
- * any other default is used only when nothing at all is saved for the key.
- */
-function applyDefault(ui: Loose, key: string, value: unknown): void {
-  if (value && typeof value === "object") {
-    if (!ui[key] || typeof ui[key] !== "object") ui[key] = {};
-    const group = ui[key] as Loose;
-    for (const [name, entry] of Object.entries(value)) {
-      if (group[name] === undefined) group[name] = entry;
-    }
-  } else if (ui[key] === undefined) {
-    ui[key] = value;
-  }
-}
 
 /** Whether a value is an object of entries: not null, not an array, and not text, a number or a truth value. */
 function isRecord(value: unknown): value is Loose {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Line 30 to 33, with the Decision of 2026-12-02: a default that is a group
+ * fills in the entries the saved group lacks, after replacing a saved value
+ * that is no object of entries (an array too) by an empty one; a choice with a
+ * list of values (`CHOICES`) is used when the saved value is none of them; any
+ * other default is used only when nothing at all is saved for the key.
+ */
+function applyDefault(ui: Loose, key: string, value: unknown): void {
+  const choices: readonly unknown[] | undefined = (CHOICES as Record<string, readonly unknown[]>)[
+    key
+  ];
+  if (value && typeof value === "object") {
+    if (!isRecord(ui[key])) ui[key] = {};
+    const group = ui[key] as Loose;
+    for (const [name, entry] of Object.entries(value)) {
+      if (group[name] === undefined) group[name] = entry;
+    }
+  } else if (ui[key] === undefined || (choices && !choices.includes(ui[key]))) {
+    ui[key] = value;
+  }
 }
 
 /**
@@ -90,7 +101,9 @@ function isRecord(value: unknown): value is Loose {
  * one, so the page starts from its defaults where the earlier page stops with
  * a TypeError or takes an array as it is. So `v` and `ui` of the result are
  * always objects of entries. What their entries hold is not checked: it is
- * kept as it was saved.
+ * kept as it was saved, except the entries of `ui` that have a list of valid
+ * values (`CHOICES`) or are a group: a saved value that is not valid is
+ * ignored and the default is used (the Decision of 2026-12-02).
  */
 export function loadState(storage: StateStorage): SavedState {
   let v: Loose = {};
@@ -106,8 +119,9 @@ export function loadState(storage: StateStorage): SavedState {
     // No storage, or no JSON in it: start from the defaults.
   }
   for (const [key, value] of Object.entries(UI_DEFAULTS)) applyDefault(ui, key, value);
-  // Lines 1548 and 1895: only a missing or falsy `sub` is replaced.
-  if (!ui.sub) ui.sub = {};
+  // Lines 1548 and 1895 replace only a missing or falsy `sub`; a `sub` that is no object of entries
+  // (text, a number, true, an array) is ignored too, as the built page's strict script would throw.
+  if (!isRecord(ui.sub)) ui.sub = {};
   // Checked above: `v` and `ui` are objects of entries. Asserted here, not
   // checked: that the entries are of the declared types; they are taken as saved.
   return { v: v as SavedState["v"], ui: ui as Loose & UiState };
@@ -115,18 +129,25 @@ export function loadState(storage: StateStorage): SavedState {
 
 /**
  * What a saved value writes to its field when the page starts (lines 225 and
- * 226): a tick box is ticked for any truthy value; another field takes the
- * value as text unless it is empty or null; a field with nothing saved under
- * its id is left as it is (undefined).
+ * 226, with the Decision of 2026-12-02): a tick box takes exactly `true` or
+ * `false`; a field that chooses from a list (`options`, the values of its
+ * options) takes exactly one text of the list; another field takes the value
+ * as text unless it is empty or null. Any other saved value is ignored, and a
+ * field with nothing saved under its id is left as it is too (undefined): only
+ * an entry the saved object holds itself is saved, so an id such as `toString`
+ * finds nothing.
  */
 export function restoreField(
   v: Readonly<Record<string, unknown>>,
   id: string,
   checkbox: boolean,
+  options?: readonly string[],
 ): FieldRestore | undefined {
-  if (!(id in v)) return undefined;
+  if (!hasOwn(v, id)) return undefined;
   const saved = v[id];
-  if (checkbox) return { checked: !!saved };
+  if (checkbox) return typeof saved === "boolean" ? { checked: saved } : undefined;
+  if (options)
+    return typeof saved === "string" && options.includes(saved) ? { value: saved } : undefined;
   return saved != null && saved !== "" ? { value: String(saved) } : undefined;
 }
 

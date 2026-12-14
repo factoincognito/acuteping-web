@@ -13,6 +13,7 @@ import {
   clipBelow,
   fanPoly,
   hull,
+  NO_GAP_UNDER,
   sectorPoly,
   ssAngles,
   ssCover,
@@ -56,19 +57,20 @@ describe("clipBelow", () => {
     ["keeps an outline that is wholly above the line", square, 10, square],
     ["leaves nothing of an outline that is wholly below the line", square, -1, []],
     ["counts a corner on the line as kept", square, 4, square],
+    // The three rows that follow differ from the earlier page's output (it gave a corner on the
+    // line twice, as a corner and as the crossing of the edge that ends or starts there); the
+    // expected corners are worked out by hand: a corner on the line is one corner.
     [
-      "repeats the two corners on the line when the rest is below it",
+      "returns each corner on the line once when the rest is below it",
       square,
       0,
       [
         [0, 0],
         [4, 0],
-        [4, 0],
-        [0, 0],
       ],
     ],
     [
-      "repeats a corner on the line that follows a corner below it",
+      "returns a corner on the line once when it follows a corner below it",
       [
         [0, 0],
         [6, 9],
@@ -79,7 +81,20 @@ describe("clipBelow", () => {
         [0, 0],
         [2, 3],
         [-3, 3],
+      ],
+    ],
+    [
+      "returns a corner on the line once when it is followed by a corner below it",
+      [
+        [0, 0],
         [-3, 3],
+        [6, 9],
+      ],
+      3,
+      [
+        [0, 0],
+        [-3, 3],
+        [2, 3],
       ],
     ],
     [
@@ -184,6 +199,31 @@ describe("clipBelow", () => {
     clipBelow(poly, 2);
     expect(poly).toEqual(square);
   });
+
+  // The arc of a sector has a corner at each step; the line is put at the depth of one of them,
+  // so that corner lies exactly on it and the corners before it are deeper.
+  test("gives no corner twice where a corner of an arc lies exactly on the line", () => {
+    const arc = sectorPoly(0, 0.6, 10, Number.POSITIVE_INFINITY);
+    for (const k of [1, 2, 10, 25, 40, 49]) {
+      const onLine = arc[k];
+      if (onLine === undefined) throw new Error("the arc has no such corner");
+      const cut = clipBelow(arc, onLine[1]);
+      const repeated = cut.filter(
+        (p, i) => i > 0 && p[0] === cut[i - 1]?.[0] && p[1] === cut[i - 1]?.[1],
+      );
+      expect(repeated).toEqual([]);
+      expect(cut).toContainEqual(onLine);
+    }
+  });
+
+  test("gives no corner twice for the outline of a beam whose range is the depth", () => {
+    const cut = sectorPoly(-0.5, 0.5, 10, 10);
+    const repeated = cut.filter(
+      (p, i) => i > 0 && p[0] === cut[i - 1]?.[0] && p[1] === cut[i - 1]?.[1],
+    );
+    expect(repeated).toEqual([]);
+    expect(cut).toHaveLength(50);
+  });
 });
 
 describe("sectorPoly", () => {
@@ -274,11 +314,9 @@ describe("sectorPoly", () => {
         -4.79425538604203, 8.775825618903728,
       ],
     ],
-    [
-      "is the apex three times when the bottom is at the surface",
-      [-0.5, 0.5, 10, 0],
-      [0, 0, 0, 0, 0, 0],
-    ],
+    // The earlier page gave the apex three times here (as the corner and as the crossing of the
+    // two edges at it); it is one corner now, so the outline is that one point.
+    ["is the apex once when the bottom is at the surface", [-0.5, 0.5, 10, 0], [0, 0]],
     ["is nothing when the bottom is above the surface", [-0.5, 0.5, 10, -1], []],
     ["is nothing when the depth is not a number", [-0.5, 0.5, 10, Number.NaN], []],
     [
@@ -338,7 +376,9 @@ describe("ssRange", () => {
     ["is the range of Settings when the frequency has no greatest range", 40, undefined, 40],
     ["takes a greatest range of zero as none", 40, 0, 40],
     ["takes a greatest range that is not a number as none", 40, Number.NaN, 40],
-    ["is a negative greatest range, which is the shorter", 40, -5, -5],
+    ["takes a negative greatest range as none", 40, -5, 40],
+    ["takes a greatest range of minus infinity as none", 40, Number.NEGATIVE_INFINITY, 40],
+    ["takes a negative zero as none", 40, -0, 40],
     [
       "is the range of Settings when the greatest range is endless",
       40,
@@ -436,10 +476,16 @@ describe("ssAngles", () => {
       { aOut: 0.7330382858376184, aIn: 1.0821041362364843 },
     ],
     [
-      "lets the upper edge go above horizontal at the inner edge",
+      "stops the upper edge at horizontal at the inner edge too, and keeps the fan's width",
       [0.5, -30, 40],
       "inner",
-      { aOut: -0.17453292519943295, aIn: 0.17453292519943295 },
+      { aOut: 0, aIn: 0.3490658503988659 },
+    ],
+    [
+      "stops the upper edge at horizontal at the inner edge, on a page without the field",
+      [0.5, -30, 40],
+      undefined,
+      { aOut: 0, aIn: 0.3490658503988659 },
     ],
     [
       "stops the upper edge at horizontal around the center line",
@@ -448,10 +494,10 @@ describe("ssAngles", () => {
       { aOut: 0, aIn: 0.3490658503988659 },
     ],
     [
-      "lets a fan wider than the widest go above horizontal at the inner edge",
+      "stops a fan wider than the widest at horizontal at the inner edge too",
       [2, 5, 20],
       "inner",
-      { aOut: -0.2617993877991494, aIn: 0.4363323129985824 },
+      { aOut: 0, aIn: 0.6981317007977318 },
     ],
     [
       "stops a fan wider than the widest at horizontal around the center line",
@@ -647,36 +693,19 @@ describe("fanPoly", () => {
       ],
     ],
     [
-      "runs the other way across for a negative depth, with a negative length at the center only",
+      "is one point, as at no depth, for a negative depth",
       [-10, 60, 20],
-      { X: -5.773502691896257, Lc: -1.7632698070846498, Le: 2.036048595548524 },
-      [
-        5.773502691896257, 2.036048595548524, 5.484827557301444, 2.0110811694276256, 0,
-        1.7632698070846498, -5.773502691896257, 2.036048595548524, -5.773502691896257,
-        -2.036048595548524, 0, -1.7632698070846498, 5.484827557301444, -2.0110811694276256,
-        5.773502691896257, -2.036048595548524,
-      ],
+      { X: 0, Lc: 0, Le: 0 },
+      [0, 0, 0, 0, 0, 0, 0, 0, 0, -0, 0, -0, 0, -0, 0, -0],
     ],
     [
-      "runs the other way across for a negative width",
+      "is one line front to back, as for a fan of no width, for a negative width",
       [10, -60, 20],
-      { X: -5.773502691896257, Lc: 1.7632698070846498, Le: 2.036048595548524 },
+      { X: 0, Lc: 1.7632698070846498, Le: 1.7632698070846498 },
       [
-        5.773502691896257, 2.036048595548524, 5.484827557301444, 2.0110811694276256, 0,
-        1.7632698070846498, -5.773502691896257, 2.036048595548524, -5.773502691896257,
-        -2.036048595548524, 0, -1.7632698070846498, 5.484827557301444, -2.0110811694276256,
-        5.773502691896257, -2.036048595548524,
-      ],
-    ],
-    [
-      "is very wide, not endless, for a fan of 180 degrees",
-      [10, 180, 20],
-      { X: 1.633123935319537e17, Lc: 1.7632698070846498, Le: 2.879638126376204e16 },
-      [
-        -1.633123935319537e17, 2.879638126376204e16, -1.55146773855356e17, 2.7356562200573936e16, 0,
-        1.7632698070846498, 1.633123935319537e17, 2.879638126376204e16, 1.633123935319537e17,
-        -2.879638126376204e16, 0, -1.7632698070846498, -1.55146773855356e17, -2.7356562200573936e16,
-        -1.633123935319537e17, -2.879638126376204e16,
+        0, 1.7632698070846498, 0, 1.7632698070846498, 0, 1.7632698070846498, 0, 1.7632698070846498,
+        0, -1.7632698070846498, 0, -1.7632698070846498, 0, -1.7632698070846498, 0,
+        -1.7632698070846498,
       ],
     ],
     [
@@ -721,6 +750,83 @@ describe("fanPoly", () => {
     expect({ X: fan.X, Lc: fan.Lc, Le: fan.Le }).toEqual(sizes);
     expect(fan.pts).toHaveLength(82);
     expect(pick(fan.pts, FAN_AT)).toEqual(expected);
+  });
+
+  test.each([180, 200, 359, Number.POSITIVE_INFINITY])(
+    "is endless across, with no outline, for a fan of %s degrees",
+    (ang) => {
+      const fan = fanPoly(10, ang, 20);
+      expect(fan.X).toBe(Number.POSITIVE_INFINITY);
+      expect(fan.Le).toBe(Number.POSITIVE_INFINITY);
+      expect(fan.Lc).toBe(1.7632698070846498);
+      expect(fan.pts).toEqual([]);
+    },
+  );
+
+  test("is still a finite outline for a fan just under 180 degrees", () => {
+    const fan = fanPoly(10, 179.999, 20);
+    expect(Number.isFinite(fan.X)).toBe(true);
+    expect(fan.pts).toHaveLength(82);
+  });
+
+  test("has no negative size for a negative depth or width, whatever the thickness", () => {
+    for (const [d, ang] of [
+      [-10, 60],
+      [10, -60],
+      [-10, -60],
+      [-0.001, 120],
+    ] as const) {
+      const fan = fanPoly(d, ang, 20);
+      expect(fan.X).toBeGreaterThanOrEqual(0);
+      expect(fan.Lc).toBeGreaterThanOrEqual(0);
+      expect(fan.Le).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  test("is endless across, with a length at the center that is not a number, for a wide fan at a depth that is not one", () => {
+    for (const ang of [180, 359, Number.POSITIVE_INFINITY]) {
+      const fan = fanPoly(Number.NaN, ang, 20);
+      expect(fan.X).toBe(Number.POSITIVE_INFINITY);
+      expect(fan.Le).toBe(Number.POSITIVE_INFINITY);
+      expect(fan.Lc).toBeNaN();
+      expect(fan.pts).toEqual([]);
+    }
+  });
+
+  test("has no length at the center for a wide fan at no depth or under", () => {
+    for (const d of [0, -10, -0.001, Number.NEGATIVE_INFINITY]) {
+      for (const ang of [180, 359, Number.POSITIVE_INFINITY]) {
+        const fan = fanPoly(d, ang, 20);
+        expect(fan.X).toBe(Number.POSITIVE_INFINITY);
+        expect(fan.Le).toBe(Number.POSITIVE_INFINITY);
+        expect(fan.Lc).toBe(0);
+        expect(fan.pts).toEqual([]);
+      }
+    }
+  });
+
+  test("has a negative length at the center, and at each end under 180 degrees, for a thickness of -20 or 200", () => {
+    for (const th of [-20, 200]) {
+      const fan = fanPoly(10, 60, th);
+      expect(fan.X).toBe(5.773502691896257);
+      expect(fan.Lc).toBeLessThan(0);
+      expect(fan.Le).toBeLessThan(0);
+      expect(fan.pts).toHaveLength(82);
+      const wide = fanPoly(10, 180, th);
+      expect(wide.Lc).toBe(fan.Lc);
+      expect(wide.Le).toBe(Number.POSITIVE_INFINITY);
+    }
+    expect(fanPoly(10, 60, -20).Lc).toBe(-1.7632698070846498);
+  });
+
+  test("is endless across, with a length at the center that is not a number, for a wide fan of a thickness that is not one", () => {
+    for (const ang of [180, 359, Number.POSITIVE_INFINITY]) {
+      const fan = fanPoly(10, ang, Number.NaN);
+      expect(fan.X).toBe(Number.POSITIVE_INFINITY);
+      expect(fan.Le).toBe(Number.POSITIVE_INFINITY);
+      expect(fan.Lc).toBeNaN();
+      expect(fan.pts).toEqual([]);
+    }
   });
 
   // A fan for which the root of the sum of the squares ends on another digit
@@ -789,17 +895,31 @@ describe("ssCover", () => {
       0.45,
       "2 × 0.25 m of bottom: from 0.20 to 0.45 m out each side, with a 0.40 m gap under the boat",
     ],
+    ["is a dash when the inner edge is on the other side of the boat", -1, 10, "—"],
+    ["is a dash when the outer edge is nearer than the inner", 5, 3, "—"],
     [
-      "is one strip when the inner edge is on the other side of the boat",
-      -1,
-      10,
-      "20.0 m wide strip of bottom: from under the boat out to 10.0 m each side",
+      "is one strip, as it was, when the outer edge is a hair nearer than an inner edge under the boat",
+      6.1e-16,
+      0,
+      "0.00 m wide strip of bottom: from under the boat out to 0.00 m each side",
     ],
     [
-      "writes a negative width when the outer edge is nearer than the inner",
-      5,
-      3,
-      "2 × -2.0 m of bottom: from 5.0 to 3.0 m out each side, with a 10.0 m gap under the boat",
+      "is a dash when the outer edge is under 0, with the inner edge under the boat",
+      0.004,
+      -1,
+      "—",
+    ],
+    [
+      "is a dash when the outer edge is nearer than the inner, from the first gap that counts",
+      0.005,
+      0.004,
+      "—",
+    ],
+    [
+      "is two strips of no width when the two edges are the same",
+      2,
+      2,
+      "2 × 0.00 m of bottom: from 2.0 to 2.0 m out each side, with a 4.0 m gap under the boat",
     ],
     [
       "writes a long strip without grouping",
@@ -813,23 +933,13 @@ describe("ssCover", () => {
       2500.04,
       "2 × 1300.0 m of bottom: from 1200.0 to 2500.0 m out each side, with a 2400.0 m gap under the boat",
     ],
+    ["is a dash when the inner edge is not a number", Number.NaN, 10, "—"],
+    ["is a dash when the outer edge is not a number", 3, Number.NaN, "—"],
     [
-      "is two strips with dashes when the inner edge is not a number",
-      Number.NaN,
-      10,
-      "2 × — m of bottom: from — to 10.0 m out each side, with a — m gap under the boat",
-    ],
-    [
-      "writes dashes for an outer edge that is not a number",
-      3,
-      Number.NaN,
-      "2 × — m of bottom: from 3.0 to — m out each side, with a 6.0 m gap under the boat",
-    ],
-    [
-      "is one strip with dashes when the outer edge is not a number",
+      "is a dash when the outer edge is not a number, with the inner edge under the boat",
       0,
       Number.NaN,
-      "— m wide strip of bottom: from under the boat out to — m each side",
+      "—",
     ],
     [
       "is one strip with dashes when the outer edge is endless",
@@ -844,10 +954,10 @@ describe("ssCover", () => {
       "2 × — m of bottom: from 2.0 to — m out each side, with a 4.0 m gap under the boat",
     ],
     [
-      "is one strip when the inner edge is endlessly far on the other side",
+      "is a dash when the inner edge is endlessly far on the other side",
       Number.NEGATIVE_INFINITY,
       10,
-      "20.0 m wide strip of bottom: from under the boat out to 10.0 m each side",
+      "—",
     ],
   ];
 
@@ -869,17 +979,12 @@ describe("ssCover", () => {
       "2 × 27,8 m of bottom: from 2,5 to 30,3 m out each side, with a 5,0 m gap under the boat",
     ],
     [
-      "writes a negative width with the locale's minus sign",
+      "writes a dash, not a negative width, when the outer edge is nearer than the inner",
       5,
       3,
-      "2 × −2,0 m of bottom: from 5,0 to 3,0 m out each side, with a 10,0 m gap under the boat",
+      "—",
     ],
-    [
-      "writes the same dash for what is not a number",
-      3,
-      Number.NaN,
-      "2 × — m of bottom: from 3,0 to — m out each side, with a 6,0 m gap under the boat",
-    ],
+    ["writes the same dash for what is not a number", 3, Number.NaN, "—"],
   ];
 
   test.each(swedish)("in sv-SE %s", (_name, xIn, xOut, expected) => {
@@ -890,7 +995,11 @@ describe("ssCover", () => {
 describe("hull", () => {
   const cases: readonly (readonly [string, Polygon, Polygon])[] = [
     ["is nothing for no point", [], []],
-    ["is nothing for one point", [[3, 4]], []],
+    // The earlier page gave nothing for one point, the point twice for copies of it, and kept a
+    // point with a coordinate that is not a number; the rows of this block that say otherwise
+    // are worked out by hand from the rule in the doc comment of `hull`: the outline of one
+    // point is that point once, and a point with no position is no part of an outline.
+    ["is the point itself for one point", [[3, 4]], [[3, 4]]],
     [
       "is two points, the left one first",
       [
@@ -903,28 +1012,45 @@ describe("hull", () => {
       ],
     ],
     [
-      "is a point twice when it is given twice",
+      "is a point once when it is given twice",
       [
         [3, 4],
         [3, 4],
       ],
+      [[3, 4]],
+    ],
+    [
+      "is a point once when it is given four times",
       [
         [3, 4],
+        [3, 4],
+        [3, 4],
+        [3, 4],
+      ],
+      [[3, 4]],
+    ],
+    [
+      "is the two points when one of them is given twice",
+      [
+        [3, 4],
+        [1, 2],
+        [3, 4],
+      ],
+      [
+        [1, 2],
         [3, 4],
       ],
     ],
+    ["is nothing for a point whose position is not a number", [[Number.NaN, Number.NaN]], []],
+    ["is nothing for a point whose height is not a number", [[1, Number.NaN]], []],
     [
-      "is a point twice when it is given four times",
+      "is the one point left when the others have no position",
       [
-        [3, 4],
-        [3, 4],
-        [3, 4],
-        [3, 4],
+        [0, 0],
+        [Number.NaN, 2],
+        [1, Number.NaN],
       ],
-      [
-        [3, 4],
-        [3, 4],
-      ],
+      [[0, 0]],
     ],
     [
       "is the two ends of points in a line",
@@ -1048,7 +1174,7 @@ describe("hull", () => {
       ],
     ],
     [
-      "never drops a point whose height is not a number, and gives it and its neighbour twice",
+      "leaves out a point whose height is not a number, and is the outline of the others",
       [
         [0, 0],
         [1, Number.NaN],
@@ -1057,12 +1183,33 @@ describe("hull", () => {
       ],
       [
         [0, 0],
-        [1, Number.NaN],
-        [1, 2],
         [2, 0],
         [1, 2],
-        [1, Number.NaN],
       ],
+    ],
+    [
+      "leaves out a point whose first coordinate is not a number, wherever it stands in the list",
+      [
+        [Number.NaN, 1],
+        [0, 0],
+        [2, 0],
+        [1, 2],
+        [Number.NaN, 5],
+      ],
+      [
+        [0, 0],
+        [2, 0],
+        [1, 2],
+      ],
+    ],
+    [
+      "is a point once when it is given with and among points that have no position",
+      [
+        [3, 4],
+        [Number.NaN, Number.NaN],
+        [3, 4],
+      ],
+      [[3, 4]],
     ],
     [
       "takes an endlessly far point as the rightmost corner",
@@ -1160,5 +1307,50 @@ describe("hull", () => {
       [4, 0],
       [0, 0],
     ]);
+  });
+  // Safari and iOS Safari 15.3 have no Array.prototype.at. The
+  // square and its inside point are worked out by hand from the rule above.
+  it("gives the same outline where Array.prototype.at is missing", () => {
+    const pts: Polygon = [
+      [0, 0],
+      [4, 0],
+      [4, 4],
+      [0, 4],
+      [2, 2],
+    ];
+    const withAt = hull(pts);
+    const saved = Object.getOwnPropertyDescriptor(Array.prototype, "at");
+    // @ts-expect-error: the property is removed on purpose to stand for the older browser
+    delete Array.prototype.at;
+    try {
+      expect(hull(pts)).toEqual(withAt);
+    } finally {
+      if (saved) Object.defineProperty(Array.prototype, "at", saved);
+    }
+    expect(withAt).toEqual([
+      [0, 0],
+      [4, 0],
+      [4, 4],
+      [0, 4],
+    ]);
+  });
+});
+
+describe("NO_GAP_UNDER", () => {
+  it("is half a centimetre, the one limit under which a side fan is said to start under the boat", () => {
+    expect(NO_GAP_UNDER).toBe(0.005);
+  });
+
+  it("is where ssCover turns from one strip to a strip with a gap", () => {
+    const en = createFormatter("en-US");
+    expect(ssCover(en, NO_GAP_UNDER - 1e-9, 10)).toContain("wide strip of bottom");
+    expect(ssCover(en, NO_GAP_UNDER, 10)).toContain("gap under the boat");
+  });
+
+  it("makes a strip of a reach a hair above 0 from an inner edge under it, in ssCover", () => {
+    const en = createFormatter("en-US");
+    expect(ssCover(en, 0.0035, 1e-9)).toBe(
+      "0.00 m wide strip of bottom: from under the boat out to 0.00 m each side",
+    );
   });
 });

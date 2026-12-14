@@ -175,6 +175,34 @@ test.describe("the help pictures", () => {
     await expect(page.locator("#help-sub")).toBeHidden();
   });
 
+  test("the page starts with one button in the label of each setting that has a picture, after its text", async ({
+    page,
+  }) => {
+    const labels = await page.locator("label[for]").evaluateAll((all) =>
+      all
+        .filter((label) => label.querySelector(".qm"))
+        .map((label) => {
+          const buttons = Array.from(label.querySelectorAll(".qm"));
+          const button = buttons[0] as HTMLElement;
+          return [
+            label.getAttribute("for"),
+            buttons.length,
+            label.lastElementChild === button,
+            button.dataset.help,
+            button.getAttribute("aria-label"),
+            button.getAttribute("type"),
+            button.textContent,
+          ].join("|");
+        }),
+    );
+    expect(labels).toHaveLength(20);
+    for (const row of labels) {
+      expect(row).toMatch(/^([a-z0-9-]+)\|1\|true\|\1\|Show what this setting means\|button\|\?$/i);
+    }
+    // The buttons are all there before anything is touched: none of them is added later.
+    expect(await page.locator("label[for] > button.qm").count()).toBe(20);
+  });
+
   test("every setting with a button has a picture", async ({ page }) => {
     await page.locator(`${angles} > summary`).click();
     await page.locator("#ang-dlg .dlg-ok").click();
@@ -198,7 +226,12 @@ test.describe("the help pictures", () => {
     await page.locator('#sec-data [data-secall="1"]').click();
     const buttons = page.locator("#data-list .drow button.qm");
     const count = await buttons.count();
-    expect(count).toBe(112);
+    expect(count).toBe(122);
+    // The loop takes about a quarter of a second a button on a slow machine with two cores, so
+    // the 30 s of the default is too little for 122 of them. The limit grows with the number of
+    // buttons: 10 s and 1 s a button. It is the limit of this test only, and a page that draws
+    // nothing still fails at its first bad button, within the 5 s of each assertion.
+    test.setTimeout(10_000 + count * 1000);
     for (let i = 0; i < count; i++) {
       await buttons.nth(i).click();
       await expect(page.locator("#help-dlg"), `figure button ${i}`).toHaveAttribute("open", "");
@@ -259,12 +292,14 @@ test.describe("the dispute of a figure", () => {
     const subject =
       "Dispute: Lowrance Active Imaging HD 3-in-1 (Medium/High), 2D Medium CHIRP 83 kHz, cone width";
     const href = await page.locator("#dsp-mail").getAttribute("href");
-    expect(href).toContain(`mailto:sonar@sugo.se?subject=${encodeURIComponent(subject)}&body=`);
+    expect(href).toContain(
+      `mailto:dispute@acuteping.com?subject=${encodeURIComponent(subject)}&body=`,
+    );
     expect(decodeURIComponent(href ?? "")).toContain(
       "Value in the calculator: 50° (confidence 2/5)\nCurrent source: One user on The Hull Truth forum",
     );
     const details = await page.locator("#dsp-copy").getAttribute("data-copy");
-    expect(details).toContain(`To: sonar@sugo.se\nSubject: ${subject}\n\nTransducer: `);
+    expect(details).toContain(`To: dispute@acuteping.com\nSubject: ${subject}\n\nTransducer: `);
     expect(details).toContain("\n\nWhat I think it should be:\n\nSource (link):\n");
     await dialog.locator(".dlg-ok").click();
     await expect(dialog).not.toHaveAttribute("open", "");
@@ -293,7 +328,7 @@ test.describe("the dispute of a figure", () => {
     await expect(page.locator("#nod-dlg")).toHaveAttribute("open", "");
     await expect(page.locator("#dsp-dlg")).not.toHaveAttribute("open", "");
     await expect(page.locator("#nod-what")).toHaveText(
-      "Other (Garmin or anything else: enter your own): Frequencies, 6 listed",
+      "Other imaging transducer (Garmin or anything else: enter your own): Frequencies, 6 listed",
     );
     await page.locator("#nod-dlg .dlg-ok").click();
     await expect(page.locator("#nod-dlg")).not.toHaveAttribute("open", "");

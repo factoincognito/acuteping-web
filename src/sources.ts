@@ -53,21 +53,17 @@ export const SRC = {
     t: "The Idaho Fisherman: live sonar compared",
     u: "https://theidahofisherman.com/fish-finder/live-view/",
   },
-  ffc: {
-    t: "Fishfinder Coach: ActiveTarget 2 vs ActiveTarget 2 XL",
-    u: "https://fishfindercoach.com/blogs/fishfinder-coach/lowrance-activetarget-2-vs-activetarget-2-xl-what-is-the-difference",
-  },
   lowxl: {
     t: "Lowrance ActiveTarget 2 XL specifications",
     u: "https://www.lowrance.com/activetarget-2-xl/specifications/",
   },
-  bcast: {
-    t: "The Bass Cast: Lowrance unveils ActiveTarget 2 XL (launch press release, 14 Jan 2026)",
-    u: "https://thebasscast.com/2026/01/14/lowrance-unveils-activetarget-2-xl/",
-  },
   garmin: {
     t: "Garmin LiveScope Plus LVS34 installation instructions, specifications",
     u: "https://www8.garmin.com/manuals/webhelp/GUID-B524FC8E-CB9A-4156-B565-59B23B4E0E6F/EN-US/GUID-A5E281B5-D074-4792-915A-8D7C768BF110.html",
+  },
+  garmin2: {
+    t: "Garmin LiveScope 2 (LVS42, LVS44) installation instructions, specifications",
+    u: "https://www8.garmin.com/manuals/webhelp/GUID-9C83E43A-D15D-4D48-9AF6-AF0CBFA49D98/EN-US/GUID-1BE78674-AC8C-4306-9602-29041A1F82C4.html",
   },
   ml2: {
     t: "Humminbird MEGA Live 2 product page, specifications",
@@ -101,7 +97,6 @@ function humminbird(p: PresetData): RatedPreset {
     side: p.side.map((c) => rate(c, 5, "hbart", 5, "hbart")),
     fc: 5,
     fs: "hbart",
-    ec: 1,
   };
 }
 
@@ -118,16 +113,14 @@ export const IMG_RATED: Readonly<Record<keyof typeof IMG, RatedPreset>> = {
     side: [rate(L.side[0], 1, "ht58", 5, "aihd"), rate(L.side[1], 1, "", 5, "aihd")],
     fc: 5,
     fs: "aihd",
-    ec: 1,
   },
   lowrance_nose: {
     ...Nz,
     cone: [rate(Nz.cone[0], 2, "ht1", 5, "nose"), rate(Nz.cone[1], 2, "ht1", 5, "nose")],
-    down: [rate(Nz.down[0], 3, "bbm", 5, "nose"), rate(Nz.down[1], 3, "bbm", 5, "nose")],
+    down: [rate(Nz.down[0], 2, "bbm", 5, "nose"), rate(Nz.down[1], 2, "bbm", 5, "nose")],
     side: [rate(Nz.side[0], 1, "ht58", 5, "nose"), rate(Nz.side[1], 1, "", 5, "nose")],
     fc: 5,
     fs: "nose",
-    ec: 1,
   },
   hb_xm9hw: humminbird(IMG.hb_xm9hw),
   hb_xm14hw: humminbird(IMG.hb_xm14hw),
@@ -141,7 +134,6 @@ export const IMG_RATED: Readonly<Record<keyof typeof IMG, RatedPreset>> = {
     side: O.side.map((c) => rate(c, 1, "")),
     fc: 1,
     fs: "",
-    ec: 1,
   },
 };
 
@@ -153,7 +145,12 @@ const LIVE_RATING = {
   at2: [3, "bps", 2, "idaho"],
   at2xl: [5, "lowxl", 5, "lowxl"],
   lvs34: [5, "garmin", 5, "garmin"],
+  lvs2_forward: [5, "garmin2", 4, "garmin2"],
+  lvs2_down: [5, "garmin2", 4, "garmin2"],
+  lvs2_perspective: [5, "garmin2", 4, "garmin2"],
   ml2: [5, "ml2", 5, "ml2"],
+  pinglive: [4, "", 4, ""],
+  pinglive_mini: [4, "", 4, ""],
   other: [1, "", 1, ""],
 } as const satisfies Readonly<Record<keyof typeof LIVE, LiveRating>>;
 
@@ -167,7 +164,12 @@ export const LIVE_RATED: Readonly<Record<keyof typeof LIVE, LivePreset>> = {
   at2: live(LIVE.at2, LIVE_RATING.at2),
   at2xl: live(LIVE.at2xl, LIVE_RATING.at2xl),
   lvs34: live(LIVE.lvs34, LIVE_RATING.lvs34),
+  lvs2_forward: live(LIVE.lvs2_forward, LIVE_RATING.lvs2_forward),
+  lvs2_down: live(LIVE.lvs2_down, LIVE_RATING.lvs2_down),
+  lvs2_perspective: live(LIVE.lvs2_perspective, LIVE_RATING.lvs2_perspective),
   ml2: live(LIVE.ml2, LIVE_RATING.ml2),
+  pinglive: live(LIVE.pinglive, LIVE_RATING.pinglive),
+  pinglive_mini: live(LIVE.pinglive_mini, LIVE_RATING.pinglive_mini),
   other: live(LIVE.other, LIVE_RATING.other),
 };
 

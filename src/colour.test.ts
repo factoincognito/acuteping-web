@@ -49,8 +49,9 @@ describe("mapLive: the palette of the live sonar", () => {
     expect(mapLive(2)).toEqual([255, 200, 90]);
   });
 
-  it("gives NaN in every channel for NaN", () => {
-    expect(mapLive(NaN)).toEqual([NaN, NaN, NaN]);
+  it("gives the colour of no echo, the one of intensity 0, for NaN", () => {
+    expect(mapLive(NaN)).toEqual([0, 0, 0]);
+    expect(mapLive(NaN)).toEqual(mapLive(0));
   });
 });
 
@@ -103,9 +104,23 @@ describe("map2d and lerpColor: the palette of the 2D sonar", () => {
     ).toEqual([10, 20, 30]);
   });
 
-  it("throws a TypeError for NaN and for fewer than two stops, as the earlier page does", () => {
-    expect(() => lerpColor(map2d, NaN)).toThrow(TypeError);
+  it("gives the colour of no echo, the first stop, for NaN, and does not throw", () => {
+    expect(lerpColor(map2d, NaN)).toEqual([6, 16, 28]);
+    expect(lerpColor(map2d, NaN)).toEqual(lerpColor(map2d, 0));
+    expect(
+      lerpColor(
+        [
+          [10, 20, 30],
+          [20, 40, 60],
+        ],
+        NaN,
+      ),
+    ).toEqual([10, 20, 30]);
+  });
+
+  it("throws a TypeError for fewer than two stops, as the earlier page does", () => {
     expect(() => lerpColor([[10, 20, 30]], 0.5)).toThrow(TypeError);
+    expect(() => lerpColor([[10, 20, 30]], NaN)).toThrow(TypeError);
     expect(() => lerpColor([], 0.5)).toThrow(TypeError);
   });
 });

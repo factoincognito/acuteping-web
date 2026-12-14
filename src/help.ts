@@ -7,8 +7,9 @@
  * here finds an element, puts a button in a label or opens a dialog: the
  * buttons (`addQM`, line 1735), the label's text and the dialog are the shell's.
  */
-import { rad } from "./format";
-import { speedLabel } from "./settings";
+import { escText, rad } from "./format";
+import { hasOwn, ownEntry } from "./own";
+import { NO_DATA, speedLabel } from "./settings";
 import type { DataRow, Formatter, Names, SectionView, Settings } from "./types";
 
 /** The elements the dialog's views write. */
@@ -24,6 +25,8 @@ export interface HelpInput {
   /** The value of the field `ssalign`, when the page has it. */
   readonly local: { readonly ssalign?: string | undefined };
   readonly fmt: Formatter;
+  /** How the depth and the speed are read now; a speed with no data from a provider is not drawn as a number. */
+  readonly sources?: { readonly sog: "settings" | "live" | "nodata" } | undefined;
 }
 
 /** A figure of a preset that a picture is drawn with in place of the field's value (`HOV`, line 1599). */
@@ -41,6 +44,8 @@ interface Ctx {
   readonly inner: boolean;
   /** `HOV` (line 1599): the figure the picture is drawn with, by topic, as a plain object; none for a field of Settings. */
   readonly hov: Record<string, number | undefined> | null;
+  /** The speed is a provider's and has no data: the picture says so in place of a number. */
+  readonly noSpeed: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -137,7 +142,10 @@ function hdim(
     [x2, y2, a + Math.PI],
   ];
   for (const e of ends) {
-    g += `<polygon points="${e[0]},${e[1]} ${e[0] + h * Math.cos(e[2] + 0.4)},${e[1] + h * Math.sin(e[2] + 0.4)} ${e[0] + h * Math.cos(e[2] - 0.4)},${e[1] + h * Math.sin(e[2] - 0.4)}" fill="${colour}"/>`;
+    const tip: Pt = [e[0], e[1]];
+    const left: Pt = [e[0] + h * Math.cos(e[2] + 0.4), e[1] + h * Math.sin(e[2] + 0.4)];
+    const right: Pt = [e[0] + h * Math.cos(e[2] - 0.4), e[1] + h * Math.sin(e[2] - 0.4)];
+    g += `<polygon points="${points([tip, left, right])}" fill="${colour}"/>`;
   }
   const mx = (x1 + x2) / 2 + (off ? off[0] : 0);
   const my = (y1 + y2) / 2 + (off ? off[1] : 0);
@@ -214,7 +222,7 @@ function fieldNumber(a: Settings, id: string): number {
 
 /** The figure a picture draws for a field: the preset's own while one is given for the topic (`helpVal`, line 1600). */
 const helpVal = (c: Ctx, id: string): number | undefined =>
-  c.hov && helpKey(id) in c.hov ? c.hov[helpKey(id)] : fieldNumber(c.a, id);
+  c.hov && hasOwn(c.hov, helpKey(id)) ? c.hov[helpKey(id)] : fieldNumber(c.a, id);
 
 interface Topic {
   readonly title: string | ((n: HelpNames) => string);
@@ -253,10 +261,13 @@ const HELP: Readonly<Record<string, Topic>> = {
         g += `<circle cx="${x.toFixed(1)}" cy="60" r="${i === 5 ? 0 : 3}" fill="var(--accent)"/>${ht(x, 82, `${i} s`, "middle", "var(--muted)", 10, true)}`;
       }
       g += `${hl(x0, 60, x0 + 5 * ms * sc, 60, "var(--accent)", 1, "3 3")}<path d="M ${x0 + 5 * ms * sc - 2} 50 L ${x0 + 5 * ms * sc + 16} 60 L ${x0 + 5 * ms * sc - 2} 70 Z" fill="var(--fg)"/>`;
+      const every = `${c.fmt.lenNum(ms, 2)} ${c.fmt.unit} every second`;
       g += ht(
         170,
         110,
-        `${c.fmt.fmt(c.a.sog)} ${speedLabel(c.a.sogu)} = ${c.fmt.lenNum(ms, 2)} ${c.fmt.unit} every second`,
+        c.noSpeed
+          ? `${NO_DATA}; the picture shows ${every}`
+          : `${c.fmt.fmt(c.a.sog)} ${speedLabel(c.a.sogu)} = ${every}`,
         "middle",
         "var(--fg)",
         12,
@@ -363,7 +374,7 @@ const HELP: Readonly<Record<string, Topic>> = {
       g +=
         hl(cx, y, e[0], e[1], "var(--s5)", 1.6, "6 3") +
         harc(cx, y, 0, sb, 90, null, `${nf0(c, sb)}°`, 112);
-      g += ht(8, 14, `from the side, ${c.names.flat} aimed ahead`, "start");
+      g += ht(8, 14, `from the side, ${escText(c.names.flat)} aimed ahead`, "start");
       return hsvg(y + L * Math.sin(rad(Math.min(sb + t / 2, 80))) + 16, g);
     },
     explain:
@@ -425,7 +436,7 @@ const HELP: Readonly<Record<string, Topic>> = {
             12,
           );
       }
-      g += ht(8, 14, `from above, ${c.names.flat} view, boat heading up`, "start");
+      g += ht(8, 14, `from above, ${escText(c.names.flat)} view, boat heading up`, "start");
       return hsvg(160, g);
     },
     explain:
@@ -642,7 +653,7 @@ const HELP: Readonly<Record<string, Topic>> = {
         ht(
           8,
           14,
-          `the fan face-on (in Forward it stands on edge, in ${c.names.flat} it lies flat)`,
+          `the fan face-on (in Forward it stands on edge, in ${escText(c.names.flat)} it lies flat)`,
           "start",
           "var(--muted)",
           10,
@@ -678,34 +689,23 @@ const HELP: Readonly<Record<string, Topic>> = {
 export const HELP_KEYS: readonly string[] = Object.keys(HELP);
 
 /**
- * The topic of a key, read from a plain object as the earlier page does
- * (`HELP[k]`, lines 1738, 1746 and 1760): a key that is a name every object
- * has (`constructor`, `toString`, `__proto__` ...) finds that property, which
- * is no topic but counts as one, as on the page (see `drawn`, and the "Legacy
- * defects" of the PR).
+ * The topic of a key (`HELP[k]`, lines 1738, 1746 and 1760), among the topics
+ * the page has: a key that is a name every object has (`constructor`,
+ * `toString`, `__proto__` ...) is no topic.
  */
-const topicOf = (key: string): Topic | undefined => HELP[key];
-
-/**
- * The picture of a topic as the handlers write it: `H.d(a, id)` in a `try`
- * whose `catch` writes nothing (lines 1751 and 1764). A real topic never
- * throws; an inherited property that counts as a topic has no `d`.
- */
-function drawn(topic: Topic, c: Ctx, id: string): string {
-  try {
-    return topic.draw(c, id);
-  } catch {
-    return "";
-  }
-}
+const topicOf = (key: string): Topic | undefined => ownEntry(HELP, key);
 
 /** Whether a field has a "?" button: its topic is one of the eighteen (the test of `addQM`, line 1738). */
 export const hasHelp = (id: string): boolean => topicOf(helpKey(id)) !== undefined;
 
+/** The title of a topic, with the names of the transducers. */
+const titleOf = (topic: Topic, names: HelpNames): string =>
+  typeof topic.title === "function" ? topic.title(names) : topic.title;
+
 /** The title of a topic, with the names of the transducers; none for a key that is no topic. */
 export function helpTitle(key: string, names: HelpNames): string | undefined {
-  const t = topicOf(key)?.title;
-  return typeof t === "function" ? t(names) : t;
+  const topic = topicOf(key);
+  return topic ? titleOf(topic, names) : undefined;
 }
 
 /** A name as a text node writes it into html. */
@@ -717,14 +717,21 @@ const textNode = (v: string): string =>
  * into the spans that carry them (lines 1754 and 1766); a name that is empty
  * leaves the text the span has.
  */
-export function helpExplanation(key: string, names: HelpNames): string | undefined {
-  const x = topicOf(key)?.explain;
-  if (x === undefined) return undefined;
+function explanationOf(topic: Topic, names: HelpNames): string {
   const byName: Readonly<Record<string, string | undefined>> = names;
-  return x.replace(/<span data-n="([^"]*)">([^<]*)<\/span>/g, (span: string, n: string) => {
-    const v = byName[n];
-    return v ? `<span data-n="${n}">${textNode(v)}</span>` : span;
-  });
+  return topic.explain.replace(
+    /<span data-n="([^"]*)">([^<]*)<\/span>/g,
+    (span: string, n: string) => {
+      const v = byName[n];
+      return v ? `<span data-n="${n}">${textNode(v)}</span>` : span;
+    },
+  );
+}
+
+/** The explanation of a topic, with the names of the transducers; none for a key that is no topic. */
+export function helpExplanation(key: string, names: HelpNames): string | undefined {
+  const topic = topicOf(key);
+  return topic ? explanationOf(topic, names) : undefined;
 }
 
 function context(input: HelpInput, over: HelpOverride | undefined, a: Settings): Ctx {
@@ -734,12 +741,21 @@ function context(input: HelpInput, over: HelpOverride | undefined, a: Settings):
     hov = {};
     hov[over.key] = over.value;
   }
-  return { a, names: input.names, fmt: input.fmt, inner: align !== "center", hov };
+  return {
+    a,
+    names: input.names,
+    fmt: input.fmt,
+    inner: align !== "center",
+    hov,
+    noSpeed: input.sources?.sog === "nodata",
+  };
 }
 
 /**
  * The picture of a topic for the field `id`, drawn with the numbers of
  * Settings and, where given, with a preset's figure in place of the field's.
+ * No picture throws for any number (`src/help.test.ts` draws each with the
+ * degenerate ones), so the earlier page's `try` with an empty `catch` is gone.
  */
 export function helpPicture(
   key: string,
@@ -748,18 +764,8 @@ export function helpPicture(
   over?: HelpOverride,
 ): string | undefined {
   const topic = topicOf(key);
-  return topic ? drawn(topic, context(input, over, input.settings), id) : undefined;
+  return topic ? topic.draw(context(input, over, input.settings), id) : undefined;
 }
-
-/**
- * What the dialog writes for the title and the explanation: a title that is
- * `undefined` is written by `textContent` as nothing, and an explanation that
- * is `undefined` by `innerHTML` as the text `undefined` (lines 1749, 1753,
- * 1765). Only an inherited property that counts as a topic has neither.
- */
-const titleText = (key: string, names: HelpNames): string => helpTitle(key, names) ?? "";
-const explanationHtml = (key: string, names: HelpNames): string =>
-  String(helpExplanation(key, names));
 
 /**
  * What the dialog holds after a click on the "?" button of a field of Settings
@@ -777,10 +783,10 @@ export function settingHelpView(
   const lt = label.trim();
   const sub = key !== id && lt ? `Setting: ${lt}` : "";
   return {
-    "help-h": { text: titleText(key, input.names) },
+    "help-h": { text: titleOf(topic, input.names) },
     "help-sub": { text: sub, hidden: !sub },
-    "help-fig": { html: drawn(topic, context(input, undefined, input.settings), id) },
-    "help-x": { html: explanationHtml(key, input.names) },
+    "help-fig": { html: topic.draw(context(input, undefined, input.settings), id) },
+    "help-x": { html: explanationOf(topic, input.names) },
     "help-note": { text: "Drawn with your current settings." },
   };
 }
@@ -797,12 +803,6 @@ function withFigure(a: Settings, key: string, value: number | undefined): Settin
       return { ...a, dst: v };
     case "sst":
       return { ...a, sst: v };
-    case "sso":
-      return { ...a, sso: v };
-    case "atw":
-      return { ...a, atw: v };
-    case "att":
-      return { ...a, att: v };
     default:
       return a;
   }
@@ -821,10 +821,10 @@ export function figureHelpView(input: HelpInput, row: DataRow): SectionView | un
   const value = row.helpValue;
   const a = withFigure(input.settings, key, value);
   return {
-    "help-h": { text: titleText(key, input.names) },
+    "help-h": { text: titleOf(topic, input.names) },
     "help-sub": { text: `${row.who}: ${row.name}, ${row.val}`, hidden: false },
-    "help-fig": { html: drawn(topic, context(input, { key, value }, a), key) },
-    "help-x": { html: explanationHtml(key, input.names) },
+    "help-fig": { html: topic.draw(context(input, { key, value }, a), key) },
+    "help-x": { html: explanationOf(topic, input.names) },
     "help-note": {
       text: "Drawn with this preset figure; everything else in the picture uses your current settings.",
     },

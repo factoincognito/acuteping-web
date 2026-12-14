@@ -45,4 +45,6 @@ Claude, an AI model made by Anthropic, contributed to this repository.
 
 ## Contact
 
-sonar@sugo.se
+Disputes and new data, with links to verifiable sources: dispute@acuteping.com
+
+Anything else: info@acuteping.com

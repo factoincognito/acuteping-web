@@ -12,6 +12,22 @@ import { equipment, num, parseSettings } from "./settings";
 import { combined, livePreset, namesOf, THICKNESS } from "./transducers";
 import type { ElementPatch, RawFields, SavedValue, SectionView, UiState } from "./types";
 
+/**
+ * The plain decimal of a number written with an exponent, such as "1e9" or
+ * "2.5e-323". A field takes plain decimals only, so a test that wants a huge or
+ * a tiny number types its digits.
+ */
+function plain(exponent: string): string {
+  const [mantissa = "", power = "0"] = exponent.split("e");
+  const sign = mantissa.startsWith("-") ? "-" : "";
+  const [whole = "", fraction = ""] = mantissa.replace("-", "").split(".");
+  const digits = whole + fraction;
+  const point = whole.length + Number(power);
+  if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`;
+  if (point >= digits.length) return `${sign}${digits}${"0".repeat(point - digits.length)}`;
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+}
+
 // ---------------------------------------------------------------------------
 // What a test gives the module and how it reads what comes back
 // ---------------------------------------------------------------------------
@@ -316,8 +332,9 @@ describe("what the section writes, element by element", () => {
     ],
     [
       'speed "1e308" kn',
-      { sog: "1e308", sogu: "kn" },
-      [...SIDE_PRESSED, ...SIDE_TEXTS, NO_ERR, "t:— m back", "t:10.0 s ago", "t:∞ m/s"],
+      { sog: plain("1e308"), sogu: "kn" },
+      // Was "— m back" and "∞ m/s"; a speed over 200 kn is refused, as one of 0 is.
+      [...SIDE_PRESSED, ...SIDE_TEXTS, "t:Enter a speed in Settings. [shown]", ...DASHES],
     ],
     [
       "sv-SE, time 7,3, position 33,3, speed 3,5",
@@ -543,7 +560,7 @@ describe("what the section writes, as one line for each row", () => {
     ],
     [
       'time "1e-300"',
-      { tscr: "1e-300" },
+      { tscr: plain("1e-300") },
       "true/false | Echo's distance from the top edge | 9987803a |  [hidden] | 0.00 m back | 0.00 s ago | 1.03 m/s",
     ],
     [
@@ -558,7 +575,7 @@ describe("what the section writes, as one line for each row", () => {
     ],
     [
       'time "1e308"',
-      { tscr: "1e308" },
+      { tscr: plain("1e308") },
       "true/false | Echo's distance from the top edge | 9987803a |  [hidden] | — m back | — s ago | 1.03 m/s",
     ],
     [
@@ -568,7 +585,7 @@ describe("what the section writes, as one line for each row", () => {
     ],
     [
       'time "1e-320"',
-      { tscr: "1e-320" },
+      { tscr: plain("1e-320") },
       "true/false | Echo's distance from the top edge | 9987803a |  [hidden] | 0.00 m back | 0.00 s ago | 1.03 m/s",
     ],
     [
@@ -576,9 +593,25 @@ describe("what the section writes, as one line for each row", () => {
       { tscr: "Infinity" },
       "true/false | Echo's distance from the top edge | 9987803a | Enter the crossing time in seconds. [shown] | — | — | —",
     ],
+    // The earlier page took `0x14` as 20 and `1e2` as 100; a field takes plain decimals only.
     [
       'time "0x14"',
       { tscr: "0x14" },
+      "true/false | Echo's distance from the top edge | 9987803a | Enter the crossing time in seconds. [shown] | — | — | —",
+    ],
+    [
+      'time "1e1"',
+      { tscr: "1e1" },
+      "true/false | Echo's distance from the top edge | 9987803a | Enter the crossing time in seconds. [shown] | — | — | —",
+    ],
+    [
+      'time "+20"',
+      { tscr: "+20" },
+      "true/false | Echo's distance from the top edge | 9987803a | Enter the crossing time in seconds. [shown] | — | — | —",
+    ],
+    [
+      'time "020"',
+      { tscr: "020" },
       "true/false | Echo's distance from the top edge | 9987803a |  [hidden] | 10.3 m back | 10.0 s ago | 1.03 m/s",
     ],
     [
@@ -593,13 +626,13 @@ describe("what the section writes, as one line for each row", () => {
     ],
     [
       'position "-1e-300"',
-      { frac: "-1e-300" },
+      { frac: plain("-1e-300") },
       "true/false | Echo's distance from the top edge | 9987803a | Enter a position from 0 to 100%. [shown] | — | — | —",
     ],
     [
       'position "-0"',
       { frac: "-0" },
-      "true/false | Echo's distance from the top edge | 9987803a |  [hidden] | -0.00 m back | -0.00 s ago | 1.03 m/s",
+      "true/false | Echo's distance from the top edge | 9987803a |  [hidden] | 0.00 m back | 0.00 s ago | 1.03 m/s",
     ],
     [
       'position "0.1"',
@@ -629,6 +662,11 @@ describe("what the section writes, as one line for each row", () => {
     [
       'position "1e2"',
       { frac: "1e2" },
+      "true/false | Echo's distance from the top edge | 9987803a | Enter a position from 0 to 100%. [shown] | — | — | —",
+    ],
+    [
+      'position "100"',
+      { frac: "100" },
       "true/false | Echo's distance from the top edge | 9987803a |  [hidden] | 20.6 m back | 20.0 s ago | 1.03 m/s",
     ],
     [
@@ -782,27 +820,28 @@ describe("what the section writes, as one line for each row", () => {
     ],
     [
       'speed "1e300" kn',
-      { sog: "1e300", sogu: "kn" },
-      "true/false | Echo's distance from the top edge | 9987803a |  [hidden] | 514444444444…310:94f59758 | 10.0 s ago | 514444444444…307:d65583b3",
+      { sog: plain("1e300"), sogu: "kn" },
+      // Was a 310-digit distance and speed; a speed over 200 kn is refused.
+      "true/false | Echo's distance from the top edge | 9987803a | Enter a speed in Settings. [shown] | — | — | —",
     ],
     [
       'speed "1e300" kmh',
-      { sog: "1e300", sogu: "kmh" },
-      "true/false | Echo's distance from the top edge | 9987803a |  [hidden] | 277777777777…310:24bb765d | 10.0 s ago | 277777777777…307:d250e784",
+      { sog: plain("1e300"), sogu: "kmh" },
+      "true/false | Echo's distance from the top edge | 9987803a | Enter a speed in Settings. [shown] | — | — | —",
     ],
     [
       'speed "1e308" kmh',
-      { sog: "1e308", sogu: "kmh" },
-      "true/false | Echo's distance from the top edge | 9987803a |  [hidden] | — m back | 10.0 s ago | 277777777777…315:b90fe624",
+      { sog: plain("1e308"), sogu: "kmh" },
+      "true/false | Echo's distance from the top edge | 9987803a | Enter a speed in Settings. [shown] | — | — | —",
     ],
     [
       'speed "1e-320" kn',
-      { sog: "1e-320", sogu: "kn" },
+      { sog: plain("1e-320"), sogu: "kn" },
       "true/false | Echo's distance from the top edge | 9987803a |  [hidden] | 0.00 m back | 10.0 s ago | 0.00 m/s",
     ],
     [
       'speed "1e-320" kmh',
-      { sog: "1e-320", sogu: "kmh" },
+      { sog: plain("1e-320"), sogu: "kmh" },
       "true/false | Echo's distance from the top edge | 9987803a |  [hidden] | 0.00 m back | 10.0 s ago | 0.00 m/s",
     ],
     [
@@ -964,7 +1003,28 @@ function scenarioOf(name: string): RecordedScenario {
     .map((section) => `${name}/light/${section}.json`)
     .find((path) => existsSync(`${RECORDED}/${path}`));
   if (own === undefined) throw new Error(`${name}: no file of its own to read the scenario from`);
-  return read<RecordedFile>(own).scenario;
+  return plainFields(read<RecordedFile>(own).scenario);
+}
+
+/**
+ * The texts that the earlier page read as numbers and this page does not
+ * (decision of 2026-12-02: a field takes plain decimals only), with the plain
+ * decimal of the same number. The recording `dep-exponent` typed two of them,
+ * the depth `1e1` and the speed `0x2`. A check against the recording reads them
+ * as the plain decimals, which is the page the recording shows; what the page
+ * does with the typed texts is pinned in the rows of `settings.test.ts`.
+ */
+const PLAIN_OF_RECORDED: Readonly<Record<string, string>> = { "1e1": "10", "0x2": "2" };
+
+/** A recorded scenario with the texts of `PLAIN_OF_RECORDED` written as their plain decimals. */
+function plainFields<T extends { fields: Record<string, string | boolean> }>(scenario: T): T {
+  const fields = Object.fromEntries(
+    Object.entries(scenario.fields).map(([id, value]) => [
+      id,
+      typeof value === "string" ? (PLAIN_OF_RECORDED[value] ?? value) : value,
+    ]),
+  );
+  return { ...scenario, fields };
 }
 
 /** A text as `innerHTML` gives it back. */

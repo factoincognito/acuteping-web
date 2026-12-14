@@ -43,18 +43,66 @@ test("shows the version of package.json in its footer", async ({ page }) => {
   const line = page.locator("footer .ver");
   await expect(line).toHaveCount(1);
   await expect(line).toBeVisible();
-  await expect(line).toHaveText(`Version ${version}.`);
-  // The line holds no link: the footer's links are the ones the next test counts.
+  await expect(line).toHaveText(`Version ${version}. Version history`);
+  // The line holds one button, the link of the version history (docs/SPEC.md 5.6), and no link
+  // of the kind the next test counts.
+  await expect(line.locator("button")).toHaveCount(1);
   await expect(line.locator("a")).toHaveCount(0);
 });
 
-test("links its footer to the public repository and to the licence text and the changelog in it, and to nothing else", async ({
+test("names the paragraphs of its footer, with Offline Usage between Data Sources and Source Code", async ({
+  page,
+}) => {
+  await page.goto("/");
+  // The paragraphs begin with a bold heading; the version line has none.
+  const headings = await page
+    .locator("footer p > b:first-child")
+    .evaluateAll((bold) => bold.map((b) => b.textContent));
+  expect(headings).toEqual([
+    "Assumptions.",
+    "Data Sources.",
+    "Offline Usage.",
+    "Source Code.",
+    "Licence.",
+    "Contact.",
+  ]);
+  // The section the Data Sources paragraph points to keeps its name.
+  await expect(page.locator("footer p", { hasText: "Data Sources." })).toContainText(
+    "in the Data and sources section.",
+  );
+  await expect(page.locator("#sec-data summary .st")).toHaveText("Data and sources");
+});
+
+test("offers the page for download as one file, from its own address", async ({
+  page,
+  baseURL,
+}) => {
+  await page.goto("/");
+  const paragraph = page.locator("footer .offline");
+  await expect(paragraph).toHaveCount(1);
+  await expect(paragraph).toContainText("without an internet connection");
+  await expect(paragraph).toContainText("stored on your device");
+  const link = paragraph.locator("a");
+  await expect(link).toHaveCount(1);
+  await expect(link).toHaveText("Download this page");
+  // The address is relative, so the link works on any host, a preview included, and gives the
+  // folder's document, which is the page itself (the site is this one file); `download` names the
+  // saved file.
+  await expect(link).toHaveAttribute("href", "./");
+  expect(await link.evaluate((a) => (a as HTMLAnchorElement).href)).toBe(`${baseURL}/`);
+  await expect(link).toHaveAttribute("download", "acuteping.html");
+  // It is no link to another site: it opens no tab and names no other document.
+  await expect(link).not.toHaveAttribute("target", /.*/);
+});
+
+test("links its footer to the public repository and to the licence text and the changelog in it, to the licence of the source, to the contact address and to the page's own download, and to nothing else", async ({
   page,
 }) => {
   await page.goto("/");
   const links = page.locator("footer a");
-  // The licence paragraph already links to the licence's own page; the source paragraph adds three.
-  await expect(links).toHaveCount(4);
+  // The download link of the offline paragraph, the licence paragraph's link to the licence's own page,
+  // the three links of the source code paragraph and the contact line's one.
+  await expect(links).toHaveCount(6);
   const repository = "https://github.com/factoincognito/acuteping-web";
   const source = page.locator("footer .src");
   await expect(source).toHaveCount(1);
@@ -70,6 +118,10 @@ test("links its footer to the public repository and to the licence text and the 
     { href: `${repository}/blob/main/LICENSE`, target: "_blank", rel: "noopener" },
     { href: `${repository}/blob/main/CHANGELOG.md`, target: "_blank", rel: "noopener" },
   ]);
+  // The contact line holds one link, to the address for general messages.
+  const contact = page.locator("footer .contact a");
+  await expect(contact).toHaveCount(1);
+  await expect(contact).toHaveAttribute("href", "mailto:info@acuteping.com");
   // Every link of the footer is shown and can be reached by keyboard.
   for (const link of await links.all()) {
     await expect(link).toBeVisible();

@@ -6,9 +6,25 @@
  * field or a style: the section's own fields and the style are given.
  */
 import { hash, mapLive } from "./colour";
-import { dl, marks, NO_VALUE, niceRangeSS, rad, scaleEnd } from "./format";
-import { clipBelow, ssAngles, ssCover, ssRange } from "./geometry";
-import { checkSettings } from "./settings";
+import {
+  axisNumber,
+  blankView,
+  dl,
+  lengthAsIs,
+  marks,
+  NO_VALUE,
+  niceRangeSS,
+  rad,
+  scaleEnd,
+} from "./format";
+import { clipBelow, NO_GAP_UNDER, ssAngles, ssCover, ssRange } from "./geometry";
+import {
+  checkSettings,
+  lengthLimit,
+  MAX_LENGTH,
+  providerFault,
+  type SourceStates,
+} from "./settings";
 import type {
   ElementPatch,
   Equipment,
@@ -141,20 +157,21 @@ export function workedExample(f: Formatter): WorkedExample {
   const t = Math.sqrt(x * x - d * d);
   const e1 = x - t;
   const e2 = t - d;
-  const one = (v: number): string => v.toFixed(1);
-  const depths = ERR_DEPTHS.map((key) => errDepthShown(f, key));
+  const one = (v: number): string => f.num(v, 1);
+  const whole = (v: number): string => f.num(v, 0);
+  const depths = ERR_DEPTHS.map((key) => whole(errDepthShown(f, key)));
   const last = depths[depths.length - 1];
   const list = `${depths.slice(0, -1).join(", ")} and ${last}`;
   return {
     aria: `Error of both shortcuts versus screen distance for depths ${list} ${u}`,
-    label: `How to read it: ${d} ${u} depth, object ${x} ${u} out on the screen (marked with dots)`,
+    label: `How to read it: ${whole(d)} ${u} depth, object ${whole(x)} ${u} out on the screen (marked with dots)`,
     rows: [
       ["x-axis = screen (slant) distance", `${one(x)} ${u}`],
       [`Solid: ${one(x)} − error ${one(e1)}`, `= ${one(t)} ${u}`],
-      [`Dashed: (${one(x)} − ${d}) + error ${one(e2)}`, `= ${one(t)} ${u}`],
-      [`True horizontal √(${x}² − ${d}²)`, `= ${one(t)} ${u}`],
+      [`Dashed: (${one(x)} − ${whole(d)}) + error ${one(e2)}`, `= ${one(t)} ${u}`],
+      [`True horizontal √(${whole(x)}² − ${whole(d)}²)`, `= ${one(t)} ${u}`],
     ],
-    math: `Example, d = ${d} ${u}, x = ${x} ${u}: true horizontal √(${x * x} − ${d * d}) = ${one(t)} ${u}. Solid error ${x} − ${one(t)} = ${one(e1)} ${u}, dashed error ${one(t)} − ${d} = ${one(e2)} ${u}, and ${one(e1)} + ${one(e2)} = ${d} ${u} = d.`,
+    math: `Example, d = ${whole(d)} ${u}, x = ${whole(x)} ${u}: true horizontal √(${whole(x * x)} − ${whole(d * d)}) = ${one(t)} ${u}. Solid error ${whole(x)} − ${one(t)} = ${one(e1)} ${u}, dashed error ${one(t)} − ${whole(d)} = ${one(e2)} ${u}, and ${one(e1)} + ${one(e2)} = ${whole(d)} ${u} = d.`,
   };
 }
 
@@ -179,9 +196,6 @@ const FIELD_OBJECT_SHADOW = "rs";
 /** The custom property that names the font of the page's figures. */
 const FONT_DATA = "--font-data";
 
-/** Under this distance, in metres, a side fan is said to start under the boat. */
-const NO_GAP_UNDER = 0.005;
-
 /** The messages of the section that name no value, word for word as the earlier page has them. */
 const textsOf = (unit: string) =>
   ({
@@ -189,6 +203,9 @@ const textsOf = (unit: string) =>
     shadowEnd: "The shadow end must be farther out than its start.",
     objectRange: `Enter where the object is drawn, more than 0 ${unit}.`,
     objectCloser: "The object must be drawn closer than its shadow.",
+    readingFar: `Enter the distance you read on the screen, ${lengthLimit(unit)} or less.`,
+    shadowFar: `The shadow end must be ${lengthLimit(unit)} or less.`,
+    objectShadowFar: `The shadow must be drawn at ${lengthLimit(unit)} or less.`,
   }) as const;
 
 /** The two sides of the boat, as the sign of the distance across: port, then starboard. */
@@ -222,6 +239,8 @@ interface SideScanInput {
   readonly names: Pick<Names, "side">;
   readonly local: SectionLocal;
   readonly fmt: Formatter;
+  /** The state of the source of the depth and the speed: a provider says No data where a typed field says what to fix. */
+  readonly sources?: SourceStates;
 }
 
 /** What the painter reads of a section's input: as the view, with the style and without the names. */
@@ -292,17 +311,25 @@ function sketch(f: Formatter, H: number, R: number): string {
   return g;
 }
 
+/** What the reading writes while its message shows: no heading, a dash for each result, the notes hidden. */
+const READING_BLANK = blankView({
+  clear: ["out-label"],
+  dash: ["out-x", "c1", "c2"],
+  hide: ["out-note", "compare"],
+});
+
 /**
  * The reading of a distance on the screen (`ssReading`, lines 324 to 340):
  * where on the bottom a target at that distance is, or that it is in the water
  * column. Reads the field `ssR`. With a distance that is no number, or under 0,
- * the message is shown and the label keeps what it had.
+ * the message is shown, the sketch is empty, the label has no text and every
+ * result is a dash or hidden (`READING_BLANK`).
  */
 function readingView(f: Formatter, H: number, local: SectionLocal): SectionView {
   const R = localNumber(local, FIELD_READING);
-  const okR = R >= 0;
+  const okR = R >= 0 && R <= MAX_LENGTH;
   const view: Record<string, ElementPatch> = {
-    "ssR-err": shownIn(okR ? "" : textsOf(f.unit).reading),
+    "ssR-err": shownIn(okR ? "" : textsOf(f.unit)[R > MAX_LENGTH ? "readingFar" : "reading"]),
     sketch: { html: sketch(f, H, okR ? R : Number.NaN) },
   };
   if (okR && R >= H) {
@@ -321,11 +348,7 @@ function readingView(f: Formatter, H: number, local: SectionLocal): SectionView 
       hidden: false,
     };
     view.compare = { hidden: true };
-  } else {
-    view["out-x"] = { text: NO_VALUE };
-    view["out-note"] = { hidden: true };
-    view.compare = { hidden: true };
-  }
+  } else Object.assign(view, READING_BLANK);
   return view;
 }
 
@@ -344,6 +367,7 @@ function shadowView(f: Formatter, H: number, local: SectionLocal): SectionView {
   if (!(s1 >= H)) {
     bErr = `The shadow start must be at or beyond the depth (${f.m(H)}). A shadow always falls on the bottom.`;
   } else if (!(s2 > s1)) bErr = textsOf(f.unit).shadowEnd;
+  else if (s2 > MAX_LENGTH) bErr = textsOf(f.unit).shadowFar;
   view["b-err"] = shownIn(bErr);
   view["b-res"] = { hidden: bErr !== "" };
   if (bErr === "") {
@@ -359,6 +383,7 @@ function shadowView(f: Formatter, H: number, local: SectionLocal): SectionView {
   else if (!(rs >= H)) {
     sErr = `The shadow must be at or beyond the depth (${f.m(H)}). A shadow always falls on the bottom.`;
   } else if (!(ro < rs)) sErr = textsOf(f.unit).objectCloser;
+  else if (rs > MAX_LENGTH) sErr = textsOf(f.unit).objectShadowFar;
   view["s-err"] = shownIn(sErr);
   view["s-res"] = { hidden: sErr !== "" };
   if (sErr === "") {
@@ -399,7 +424,7 @@ function simObject(mode: string, H: number, local: SectionLocal): SimObject | nu
   if (mode === MODE_BOTTOM) {
     const s1 = localNumber(local, FIELD_SHADOW_START);
     const s2 = localNumber(local, FIELD_SHADOW_END);
-    if (s1 >= H && s2 > s1) {
+    if (s1 >= H && s2 > s1 && s2 <= MAX_LENGTH) {
       const x1 = Math.sqrt(s1 * s1 - H * H);
       const x2 = Math.sqrt(s2 * s2 - H * H);
       return { kind: "bottom", s1, s2, h: (H * (x2 - x1)) / x2, far: s2 };
@@ -408,12 +433,24 @@ function simObject(mode: string, H: number, local: SectionLocal): SimObject | nu
   }
   const ro = localNumber(local, FIELD_OBJECT);
   const rs = localNumber(local, FIELD_OBJECT_SHADOW);
-  return ro > 0 && rs >= H && ro < rs ? { kind: "susp", ro, rs, far: rs + 1 } : null;
+  return ro > 0 && rs >= H && ro < rs && rs <= MAX_LENGTH
+    ? { kind: "susp", ro, rs, far: rs + 1 }
+    : null;
 }
 
 /** The range of the simulated screen to each side, in metres (line 366). */
 function simRange(f: Formatter, H: number, obj: SimObject | null): number {
   return f.metres(niceRangeSS(f.shown(Math.max(H * 1.4, obj ? obj.far * 1.25 : H * 2.5))));
+}
+
+/**
+ * The factor the top view's fans are drawn thicker by, as it is (decision of
+ * 2026-12-02): the earlier lines wrote it to a whole number, so that a factor
+ * from 1.05 to 1.5 read "1". A factor that rounds to a whole number at a tenth
+ * is written whole; any other to a tenth, in the page's number format.
+ */
+function factorAsIs(f: Formatter, ex: number): string {
+  return f.num(ex, Number.isInteger(Math.round(ex * 10) / 10) ? 0 : 1);
 }
 
 /** The distance between two marks of a picture that reaches `range` metres. */
@@ -438,7 +475,7 @@ function simView(f: Formatter, H: number, mode: string, local: SectionLocal): Se
     return {
       "sim-vals": { hidden: true },
       "sim-cap": {
-        text: `Fix the shadow values above to place the object. Range ${f.mNum(range, 0)} per side.`,
+        text: `Fix the shadow values above to place the object. Range ${lengthAsIs(f, range)} per side.`,
       },
     };
   }
@@ -457,7 +494,7 @@ function simView(f: Formatter, H: number, mode: string, local: SectionLocal): Se
         hidden: false,
       },
       "sim-cap": {
-        text: `Object on the bottom, about ${f.m(obj.h)} tall, starboard side, passed and now halfway down. Range ${f.mNum(range, 0)} per side.`,
+        text: `Object on the bottom, about ${f.m(obj.h)} tall, starboard side, passed and now halfway down. Range ${lengthAsIs(f, range)} per side.`,
       },
     };
   }
@@ -478,7 +515,7 @@ function simView(f: Formatter, H: number, mode: string, local: SectionLocal): Se
       hidden: false,
     },
     "sim-cap": {
-      text: `Suspended object ${f.m((H * obj.ro) / obj.rs)} below the transducer, starboard side, passed and now halfway down. Range ${f.mNum(range, 0)} per side.`,
+      text: `Suspended object ${f.m((H * obj.ro) / obj.rs)} below the transducer, starboard side, passed and now halfway down. Range ${lengthAsIs(f, range)} per side.`,
     },
   };
 }
@@ -542,12 +579,14 @@ function echo(
  * what the checks of Settings read and `dep`; of `eq` the flags `ss`, `2d`,
  * `ds` and `at`; of `ui` the tool `ssMode`; of `local` the fields `s1`, `s2`,
  * `ro` and `rs`; of `theme` the font `--font-data`; and `fmt`. While the depth
- * of Settings fails its check nothing is drawn, and the canvas keeps what it
- * had.
+ * of Settings fails its check nothing is drawn and the canvas is cleared.
  */
 export function paintSideScan(surface: Surface, input: SideScanPaintInput): void {
   const { settings: a, ui, local, fmt: f } = input;
-  if (checkSettings(a, input.eq).dep) return;
+  if (checkSettings(a, input.eq).dep) {
+    surface.ctx.clearRect(0, 0, surface.width, surface.height);
+    return;
+  }
   const H = a.dep;
   const ctx = surface.ctx;
   const W = surface.width;
@@ -604,7 +643,7 @@ export function paintSideScan(surface: Surface, input: SideScanPaintInput): void
   ctx.textAlign = "left";
   ctx.fillText("Port", 4, Ht - 6);
   ctx.textAlign = "right";
-  ctx.fillText(`Stbd ${f.mNum(range, 0)}`, W - 4, Ht - 6);
+  ctx.fillText(`Stbd ${lengthAsIs(f, range)}`, W - 4, Ht - 6);
   ctx.font = `12px ${font}`;
   for (const hx of [cx - H / mpp, cx + H / mpp]) {
     ctx.setLineDash([]);
@@ -669,8 +708,8 @@ function graphCaption(f: Formatter): string {
  * by how many metres the distance on the screen is too far (solid) and the
  * distance less the depth too short (dashed), out to 30 m on the screen; and
  * for 10 m the two marks at 20 m. `errOn` is the saved choice of depths, by
- * depth. The numbers of the graph are written with a decimal point in every
- * locale, as the earlier page writes them.
+ * depth. The numbers of the graph, the two marks included, are written by the
+ * page's formatter, with its decimal separator and its digits.
  */
 function errGraph(f: Formatter, errOn: Readonly<Record<string, boolean>>): string {
   const { left: L, right: Rm, top: T, bottom: B, width: Wd } = GRAPH;
@@ -684,10 +723,10 @@ function errGraph(f: Formatter, errOn: Readonly<Record<string, boolean>>): strin
   let g = "";
   for (let yv = 0; yv <= ymax + 1e-9; yv += ystep) {
     g += `<line x1="${L}" x2="${Wd - Rm}" y1="${Y(yv)}" y2="${Y(yv)}" stroke="var(--line)" stroke-width="${yv === 0 ? 1.2 : 0.6}"/>`;
-    g += `<text x="${L - 6}" y="${Y(yv) + 4}" text-anchor="end" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${ystep < 1 ? yv.toFixed(1) : yv}</text>`;
+    g += `<text x="${L - 6}" y="${Y(yv) + 4}" text-anchor="end" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${axisNumber(f, yv, ystep)}</text>`;
   }
   for (let xv = 0; xv <= S.xmax; xv += S.xstep) {
-    g += `<text x="${X(xv)}" y="${B + 16}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${xv}</text>`;
+    g += `<text x="${X(xv)}" y="${B + 16}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${axisNumber(f, xv, S.xstep)}</text>`;
   }
   g += graphCaption(f);
   g += `<text x="4" y="${T + 2}" font-size="11" fill="var(--muted)" dominant-baseline="hanging">${f.unit}</text>`;
@@ -714,8 +753,8 @@ function errGraph(f: Formatter, errOn: Readonly<Record<string, boolean>>): strin
     for (const e of [e1, e2]) {
       g += `<circle cx="${X(at)}" cy="${Y(e)}" r="4.5" fill="var(--s5)" stroke="var(--surface)" stroke-width="2"/>`;
     }
-    g += `<text x="${X(at) + 7}" y="${Y(e1) - 6}" font-family="var(--font-data)" font-size="11" fill="var(--fg)">${e1.toFixed(1)}</text>`;
-    g += `<text x="${X(at) + 7}" y="${Y(e2) - 6}" font-family="var(--font-data)" font-size="11" fill="var(--fg)">${e2.toFixed(1)}</text>`;
+    g += `<text x="${X(at) + 7}" y="${Y(e1) - 6}" font-family="var(--font-data)" font-size="11" fill="var(--fg)">${f.num(e1, 1)}</text>`;
+    g += `<text x="${X(at) + 7}" y="${Y(e2) - 6}" font-family="var(--font-data)" font-size="11" fill="var(--fg)">${f.num(e2, 1)}</text>`;
   }
   return g;
 }
@@ -772,7 +811,9 @@ export function dashAt(p: number, d: number): number {
  * one depth: both errors as a share of the true distance, the distances from
  * which the solid one is under each of `REL_SHARES`, and those distances for
  * both in the table. `relDepth` is the saved depth as the saved state holds it;
- * one that is none of `ERR_DEPTHS` is taken for `REL_DEPTH_FALLBACK`.
+ * one that is none of `ERR_DEPTHS` is taken for `REL_DEPTH_FALLBACK`. The
+ * numbers of the graph, the percentages of its axis and of its marks included,
+ * are written by the page's formatter, with its digits.
  */
 function relView(relDepth: unknown, f: Formatter): SectionView {
   const { left: L, right: Rm, top: T, bottom: B, width: Wd } = GRAPH;
@@ -787,11 +828,11 @@ function relView(relDepth: unknown, f: Formatter): SectionView {
   let g = "";
   for (const yv of [0, 5, 10, 15, 20]) {
     g += `<line x1="${L}" x2="${Wd - Rm}" y1="${Y(yv)}" y2="${Y(yv)}" stroke="var(--line)" stroke-width="${yv === 0 ? 1.2 : 0.6}"/>`;
-    g += `<text x="${L - 6}" y="${Y(yv) + 4}" text-anchor="end" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${yv}%</text>`;
+    g += `<text x="${L - 6}" y="${Y(yv) + 4}" text-anchor="end" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${axisNumber(f, yv, 5)}%</text>`;
   }
   const xs = S.relTicks(xmax);
   for (let xv = 0; xv <= xmax; xv += xs) {
-    g += `<text x="${X(xv)}" y="${B + 16}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${xv}</text>`;
+    g += `<text x="${X(xv)}" y="${B + 16}" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${axisNumber(f, xv, xs)}</text>`;
   }
   g += graphCaption(f);
   const col = `var(--s${ERR_DEPTHS.indexOf(key) + 1})`;
@@ -800,7 +841,7 @@ function relView(relDepth: unknown, f: Formatter): SectionView {
     g += `<line x1="${X(xc)}" x2="${X(xc)}" y1="${T}" y2="${B}" stroke="var(--muted)" stroke-width="0.8" stroke-dasharray="2 3"/>`;
     g += `<line x1="${L}" x2="${Wd - Rm}" y1="${Y(p * 100)}" y2="${Y(p * 100)}" stroke="var(--muted)" stroke-width="0.6" stroke-dasharray="2 3"/>`;
     g += `<circle cx="${X(xc)}" cy="${Y(p * 100)}" r="4" fill="${col}" stroke="var(--surface)" stroke-width="2"/>`;
-    g += `<text x="${X(xc) + 5}" y="${T + 12 + i * 14}" font-family="var(--font-data)" font-size="11" fill="var(--fg)">${Math.round(p * 100)}%</text>`;
+    g += `<text x="${X(xc) + 5}" y="${T + 12 + i * 14}" font-family="var(--font-data)" font-size="11" fill="var(--fg)">${f.num(Math.round(p * 100), 0)}%</text>`;
   }
   let a = "";
   let b = "";
@@ -817,7 +858,7 @@ function relView(relDepth: unknown, f: Formatter): SectionView {
     `<div><dt>Depth ${f.m(f.metres(d))}</dt><dd>screen distance</dd></div>` +
     REL_SHARES.map(
       (p) =>
-        `<div><dt>Under ${Math.round(p * 100)}% from</dt><dd>solid ${f.dist(f.metres(solidAt(p, d)))} · dashed ${f.dist(f.metres(dashAt(p, d)))}</dd></div>`,
+        `<div><dt>Under ${f.num(Math.round(p * 100), 0)}% from</dt><dd>solid ${f.dist(f.metres(solidAt(p, d)))} · dashed ${f.dist(f.metres(dashAt(p, d)))}</dd></div>`,
     ).join("");
   return { "rel-svg": { html: g }, "rel-tab": { html: table } };
 }
@@ -846,10 +887,15 @@ function beamView(f: Formatter, a: Settings, ssf: unknown, align: string | undef
   const { aOut, aIn } = ssAngles(kf, a.sso, a.swmax, align);
   const t = a.sst * kf;
   const xIn = H / Math.tan(aIn);
-  const reach = R > H ? Math.sqrt(R * R - H * H) : Number.NaN;
+  // A range equal to the depth reaches the bottom at the one point under the
+  // boat (a reach of 0), as the reading of a screen distance and the ground
+  // line of the picture have it; the earlier lines gave NaN there.
+  const reach = R >= H ? Math.sqrt(R * R - H * H) : Number.NaN;
   const xOutGeom = aOut > 0 ? H / Math.tan(aOut) : Number.POSITIVE_INFINITY;
   const xOut = Number.isNaN(reach) ? Number.NaN : Math.min(reach, xOutGeom);
-  const hitsBottom = !Number.isNaN(xOut) && xOut > xIn;
+  // Fans that reach straight down cover the point under the boat, so a reach
+  // of 0 covers a strip 0 wide; a fan with a gap under the boat covers nothing.
+  const hitsBottom = !Number.isNaN(xOut) && (xOut > xIn || (xIn < NO_GAP_UNDER && xOut >= 0));
   const Xmax = R * Math.cos(aOut);
   const L = 170;
   const s = 160 / Math.max(Xmax, 1);
@@ -930,7 +976,7 @@ function beamView(f: Formatter, a: Settings, ssf: unknown, align: string | undef
       gt += `<text x="${L + sd * at * s}" y="150" text-anchor="middle" font-family="var(--font-data)" font-size="11" fill="var(--muted)">${value}</text>`;
     }
   }
-  gt += `<text x="336" y="132" text-anchor="end" font-size="11" fill="var(--muted)">${ex > 1.05 ? `front-to-back ×${f.num(ex, 0)} to be visible` : "to scale"}</text>`;
+  gt += `<text x="336" y="132" text-anchor="end" font-size="11" fill="var(--muted)">${ex > 1.05 ? `front-to-back ×${factorAsIs(f, ex)} to be visible` : "to scale"}</text>`;
 
   let used = " (no published maximum)";
   if (fc.r) {
@@ -977,6 +1023,26 @@ const NO_BEAM: SectionView = {
 };
 
 /**
+ * What the section writes while the depth of Settings fails (docs/SPEC.md
+ * 2.4): the reading as `READING_BLANK` has it and its sketch empty; no message
+ * of the reading or of a shadow tool, a dash for each result of the two tools,
+ * their blocks hidden; what stands under the simulated screen with no caption
+ * and its list hidden; and the beam empty, its picture with the `viewBox` the
+ * markup gives it.
+ */
+const DEPTH_BLANK: SectionView = {
+  ...READING_BLANK,
+  ...blankView({
+    dash: ["b-h", "b-x", "s-d", "s-a", "s-x"],
+    clear: ["sim-cap"],
+    empty: ["sketch", "ssb-top", "ssb-res"],
+    quiet: ["ssR-err", "b-err", "s-err"],
+    hide: ["b-res", "s-res", "sim-vals"],
+    boxes: { "ssb-back": "0 0 340 200" },
+  }),
+};
+
+/**
  * What the SideScan section writes (`renderSS`, lines 576 to 584, and the
  * functions it calls). Reads of `settings` what the checks of Settings read,
  * of `eq` the flags `ss`, `2d`, `ds` and `at`, of `ui` the tool `ssMode`, the
@@ -985,11 +1051,11 @@ const NO_BEAM: SectionView = {
  * numbers and `ssalign`, and `fmt`.
  *
  * The two graphs, which tool is shown and the message of the section are
- * always written. While the depth of Settings fails nothing else is; while the
- * range or the angles of side imaging fail, the reading, the shadow tools and
- * what stands under the simulated screen are written as usual and the three
- * elements of the beam are emptied. An element that is not written keeps what
- * it had.
+ * always written. While the depth of Settings fails everything else is
+ * emptied (`DEPTH_BLANK`), so that nothing from an earlier depth stands beside
+ * the message; while the range or the angles of side imaging fail, the
+ * reading, the shadow tools and what stands under the simulated screen are
+ * written as usual and the three elements of the beam are emptied.
  */
 export function sideScanView(input: SideScanInput): SectionView {
   const { settings: a, ui, names, local, fmt: f } = input;
@@ -1003,9 +1069,15 @@ export function sideScanView(input: SideScanInput): SectionView {
     "susp-tool": { hidden: ui.ssMode !== MODE_SUSPENDED },
     "err-svg": { html: errGraph(f, ui.errOn) },
     ...relView(ui.relDepth, f),
-    "ss-serr": shownIn(bad ? `Fix the ${bad} in Settings.` : ""),
+    "ss-serr": shownIn(
+      E.dep
+        ? (providerFault(input.sources, "depth", a.ms) ?? "Fix the depth in Settings.")
+        : bad
+          ? `Fix the ${bad} in Settings.`
+          : "",
+    ),
   };
-  if (E.dep) return view;
+  if (E.dep) return { ...view, ...DEPTH_BLANK };
   const H = a.dep;
   const align = local[FIELD_ALIGN];
   return {

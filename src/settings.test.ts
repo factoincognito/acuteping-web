@@ -6,6 +6,8 @@
  * the earlier page wrote when it was recorded in a browser (`fixtures/legacy/`),
  * in every scenario of the set.
  */
+
+import { createFormatter } from "./format";
 import {
   checkSettings,
   equipment,
@@ -14,14 +16,18 @@ import {
   isModified,
   KEYS,
   KNOTS,
+  NO_DATA,
   num,
   parseSettings,
+  SPEED_IS_ZERO,
   settingsView,
+  sideAnglesFit,
   speedFromMs,
   speedLabel,
 } from "./settings";
-import { combined, livePreset, THICKNESS, TRANSDUCERS } from "./transducers";
+import { livePreset, merged, primary, THICKNESS, TRANSDUCERS } from "./transducers";
 import type {
+  Cone,
   Equipment,
   RawFields,
   SavedValue,
@@ -69,6 +75,16 @@ function line(a: Settings): string {
   return `${NUMBERS.map((k) => shown(a[k])).join("|")} ${a.sogu} ms=${shown(a.ms)} cone=${angles(
     a.cone,
   )} down=${angles(a.down)} side=${angles(a.side)} swmax=${shown(a.swmax)}`;
+}
+
+/**
+ * The first transducer joined with any second one, as the earlier page's `PC` joins them: also a
+ * second of another brand. The page itself takes only a second of the first one's brand;
+ * the digests below are of the joined presets, so they hold for any pair.
+ */
+function combined(first: string, second: string): ReturnType<typeof merged> {
+  const s = Object.entries(TRANSDUCERS).find(([key]) => key === second)?.[1];
+  return s && second !== first ? merged(primary(first), s) : primary(first);
 }
 
 /**
@@ -131,7 +147,7 @@ const OFF = {
 /** A no-break space, which a field's text is trimmed of like any other white space. */
 const NBSP = String.fromCharCode(0xa0);
 
-describe("num: a field's text as a number (line 11)", () => {
+describe('num: a field\'s text as a number (docs/SPEC.md 3.1, "Input parsing")', () => {
   // the text of the field, the number as `shown` writes it
   it.each([
     ["10", "10"],
@@ -144,51 +160,119 @@ describe("num: a field's text as a number (line 11)", () => {
     [",5", "0.5"],
     ["5,", "5"],
     ["0,", "0"],
-    ["1,5e1", "15"],
-    ["1,234,5", "NaN"],
-    ["1.234,5", "NaN"],
-    ["1,,2", "NaN"],
-    ["1..2", "NaN"],
-    ["1 000", "NaN"],
-    ["1_000", "NaN"],
-    ["1e3", "1000"],
-    ["1E3", "1000"],
-    ["1e-2", "0.01"],
-    ["1e308", "1e+308"],
-    ["1e309", "NaN"],
-    ["0x10", "16"],
-    ["0X1f", "31"],
-    ["0b11", "3"],
-    ["0o17", "15"],
-    ["+5", "5"],
     ["-5", "-5"],
-    ["--5", "NaN"],
-    ["- 5", "NaN"],
     ["-0", "-0"],
+    ["-.5", "-0.5"],
+    ["-0,5", "-0.5"],
+    ["-5.", "-5"],
     ["0", "0"],
-    ["", "NaN"],
-    [" ", "NaN"],
-    ["   ", "NaN"],
-    [",", "NaN"],
-    [".", "NaN"],
-    ["abc", "NaN"],
-    ["5m", "NaN"],
-    ["12abc", "NaN"],
-    ["NaN", "NaN"],
-    ["Infinity", "NaN"],
-    ["-Infinity", "NaN"],
-    ["true", "NaN"],
-    ["on", "NaN"],
-    ["null", "NaN"],
-    ["١", "NaN"],
-    ["５", "NaN"],
+    ["007", "7"],
+    ["00.50", "0.5"],
+    ["-007,5", "-7.5"],
+    // the true minus sign (U+2212) that sv-SE prints before a negative number
+    ["−5", "-5"],
+    ["−0,5", "-0.5"],
+    ["−5.25", "-5.25"],
+    ["−.5", "-0.5"],
+    ["−5,", "-5"],
+    ["−0", "-0"],
+    ["−007,5", "-7.5"],
+    [` −5${NBSP}`, "-5"],
+    ["12345678901234567890", "12345678901234567000"],
     [`${NBSP}5${NBSP}`, "5"],
-  ])("%j is %s", (text, number) => {
+  ])("%j is a number: %s", (text, number) => {
     expect(shown(num(text))).toBe(number);
+  });
+
+  // error paths: text that is no number gets the field's message
+  it.each([
+    ["1,5e1"],
+    ["1e3"],
+    ["1E3"],
+    ["1e1"],
+    ["1e-2"],
+    ["1e+2"],
+    ["1e308"],
+    ["1e309"],
+    ["0x10"],
+    ["0X1f"],
+    ["0b11"],
+    ["0o17"],
+    ["+5"],
+    ["+1"],
+    ["+0"],
+    ["1,234,5"],
+    ["1.234,5"],
+    ["1,,2"],
+    ["1..2"],
+    ["1.2.3"],
+    ["1.5,5"],
+    ["1 000"],
+    ["1_000"],
+    ["--5"],
+    ["- 5"],
+    ["5-"],
+    ["1-1"],
+    ["-"],
+    ["-."],
+    ["-,"],
+    ["."],
+    [","],
+    [""],
+    [" "],
+    ["   "],
+    ["abc"],
+    ["5m"],
+    ["12abc"],
+    ["NaN"],
+    ["Infinity"],
+    ["-Infinity"],
+    ["true"],
+    ["on"],
+    ["null"],
+    ["١"],
+    ["５"],
+    // the true minus sign counts only as the first character: after it, doubled, or alone it is no number
+    ["5\u2212"],
+    ["1\u22121"],
+    ["1\u22125,5"],
+    ["\u2212\u22125"],
+    ["-\u22125"],
+    ["\u2212-5"],
+    ["\u2212 5"],
+    ["\u2212"],
+    ["\u2212,"],
+    ["\u2212."],
+    ["+\u22125"],
+    ["\u22121e3"],
+    [`1${"0".repeat(400)}`],
+  ])("%j is no number", (text) => {
+    expect(num(text)).toBeNaN();
   });
 
   it("is no number for a field that is not there", () => {
     expect(num(undefined)).toBeNaN();
+  });
+
+  it("reads a comma decimal as the number of the point decimal, and what sv-SE prints reads back", () => {
+    const sv = createFormatter("sv-SE");
+    expect([num("12,5"), num("12.5"), num("-0,25")]).toEqual([12.5, 12.5, -0.25]);
+    expect([sv.num(12.5, 1), sv.num(0.05, 2), sv.num(1234.5, 1)]).toEqual([
+      "12,5",
+      "0,05",
+      "1234,5",
+    ]);
+    expect([num(sv.num(12.5, 1)), num(sv.num(0.05, 2)), num(sv.num(1234.5, 1))]).toEqual([
+      12.5, 0.05, 1234.5,
+    ]);
+  });
+
+  it("reads a negative number that sv-SE prints back as that number", () => {
+    const sv = createFormatter("sv-SE");
+    expect(sv.num(-5.5, 1)).toBe("−5,5");
+    expect([num(sv.num(-5.5, 1)), num(sv.num(-0.05, 2)), num(sv.num(-1234.5, 1))]).toEqual([
+      -5.5, -0.05, -1234.5,
+    ]);
   });
 });
 
@@ -267,7 +351,9 @@ describe("parseSettings: the fields as numbers (lines 240 to 248)", () => {
     expect(a.side.map((c) => Object.keys(c).join(","))).toEqual(["f,r,a,def", "f,r,a,def"]);
   });
 
-  // first, second, digest and length of the settings as JSON, each angle field at its preset's angle
+  // first, second, digest and length of the settings as JSON, each angle field at its preset's angle.
+  // A frequency both transducers have is listed for each (the decision of 2026-12-02), so the pairs
+  // that share one have more rows than the earlier page's; the XM 9 20 with Other shares none.
   it.each([
     ["lowrance", "", "35aea82b", 478],
     ["lowrance_nose", "", "1ba45c33", 452],
@@ -277,11 +363,11 @@ describe("parseSettings: the fields as numbers (lines 240 to 248)", () => {
     ["hb_xnt9hw150", "", "e685efdd", 457],
     ["hb_xm920", "", "7b0aaaa9", 504],
     ["other", "", "e137cbcb", 366],
-    ["lowrance", "lowrance_nose", "2f04a9d7", 628],
-    ["lowrance_nose", "lowrance", "0f5326f9", 628],
-    ["hb_xm9hw", "hb_xm14hw", "63e93432", 538],
-    ["hb_xm920", "hb_xm9hw", "964cf299", 743],
-    ["hb_xnt9hw150", "hb_xm920", "11d79b74", 652],
+    ["lowrance", "lowrance_nose", "eff57aa2", 854],
+    ["lowrance_nose", "lowrance", "9c851438", 860],
+    ["hb_xm9hw", "hb_xm14hw", "7e1b0426", 1063],
+    ["hb_xm920", "hb_xm9hw", "7a6be850", 981],
+    ["hb_xnt9hw150", "hb_xm920", "69478cc3", 904],
     ["hb_xm920", "other", "14bb9667", 737],
     ["", "", "35aea82b", 478],
     ["nope", "nope", "35aea82b", 478],
@@ -328,22 +414,50 @@ describe("parseSettings: the fields as numbers (lines 240 to 248)", () => {
       "10|NaN|40|30|0.5|3|5|2|135|18|20|45 kmh ms=NaN cone=50,20 down=51,30 side=85,36 swmax=85",
     ],
     [
-      "commas, exponents and hex",
+      "commas, a trailing point and a leading comma",
       {
         dep: "12,5",
-        sog: "0x2",
-        ssr: "1e2",
+        sog: "2",
+        ssr: "100",
         atr: " 30 ",
         zt: ",5",
         dst: "2,5",
         sso: "5,0",
-        sst: "+2",
-        atw: "1.35e2",
+        sst: "2",
+        atw: "135",
         att: "18.",
-        atsb: "0x14",
+        atsb: "20",
         atfa: "45,0",
       },
       "12.5|2|100|30|0.5|2.5|5|2|135|18|20|45 kn ms=1.028888888888889 cone=50,20 down=51,30 side=85,36 swmax=85",
+    ],
+    [
+      "leading zeros are numbers",
+      { dep: "007", sog: "02,0", zt: "00,5", atw: "0135" },
+      "7|2|40|30|0.5|3|5|2|135|18|20|45 kn ms=1.028888888888889 cone=50,20 down=51,30 side=85,36 swmax=85",
+    ],
+    [
+      "exponents, hex, binary, octal and a plus sign are no numbers",
+      {
+        dep: "1e1",
+        sog: "0x2",
+        ssr: "1e2",
+        atr: "0b11",
+        zt: "0o17",
+        dst: "+2",
+        sso: "1E3",
+        sst: "+0",
+        atw: "1.35e2",
+        att: "-",
+        atsb: "0x14",
+        atfa: ".",
+      },
+      "NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN|NaN kn ms=NaN cone=50,20 down=51,30 side=85,36 swmax=85",
+    ],
+    [
+      "an angle of a frequency typed as an exponent or hex is no number, and the widest fan is none",
+      { cone0: "5e1", down0: "0x33", side0: "8.5e1" },
+      "10|2|40|30|0.5|3|5|2|135|18|20|45 kn ms=1.028888888888889 cone=NaN,20 down=NaN,30 side=NaN,36 swmax=NaN",
     ],
     [
       "every number blank",
@@ -385,9 +499,9 @@ describe("parseSettings: the fields as numbers (lines 240 to 248)", () => {
       "10|2|40|30|0.5|3|5|2|135|18|20|45 kn ms=1.028888888888889 cone=-5,20 down=51,0 side=-0,36 swmax=36",
     ],
     [
-      "only the first comma is a decimal point",
+      "one comma or point only is a decimal separator",
       { dep: "1,234,5", sog: "1.234,5", ssr: "1,5e1" },
-      "NaN|NaN|15|30|0.5|3|5|2|135|18|20|45 kn ms=NaN cone=50,20 down=51,30 side=85,36 swmax=85",
+      "NaN|NaN|NaN|30|0.5|3|5|2|135|18|20|45 kn ms=NaN cone=50,20 down=51,30 side=85,36 swmax=85",
     ],
   ];
 
@@ -435,12 +549,33 @@ const MESSAGES: SettingsMessages = {
   ssr: "Enter a range greater than 0 m.",
   atr: "Enter a range greater than 0 m.",
   zt: "Enter 0 m or more.",
-  a2d: "Cone angles must be between 0° and 120°.",
-  ads: "Fan angles must be between 0° and 150°, the thickness between 0° and 30°.",
-  ass: "The upper edge plus the widest fan must stay within 90° (straight down), and the thickness between 0° and 30°.",
-  aat: "Fan width 0–180°, slice thickness 0–90°.",
-  mnt: "Both mount angles must be from 0° to 90° below horizontal.",
+  a2d: "Cone angles must be from 0.1° to under 120°.",
+  ads: "Fan angles must be from 0.1° to under 150°, the thickness from 0.1° to under 30°.",
+  ass: "Each fan must be 0.1° or more, the upper edge 0° or more, the upper edge plus the widest fan within 90° (straight down), and the thickness from 0.1° to under 30°.",
+  aat: "Fan width from 0.1° to 180°, slice thickness from 0.1° to under 90°.",
+  mnt: "The forward fan center must be from 0° to 90° below horizontal, the flat beam center from 0° to under 90°.",
 };
+
+/**
+ * The messages of the earlier page that this page words differently
+ * (decision of 2026-12-02: a message names the real limit and agrees with its
+ * check at the end values; decision of 2026-12-06: an angle is at least 0.1°),
+ * by the recorded text. A check against the
+ * recording reads each as its new wording; what each check accepts and refuses
+ * is the same as in the recording.
+ */
+const REWORDED: Readonly<Record<string, string>> = {
+  "Cone angles must be between 0° and 120°.": MESSAGES.a2d,
+  "Fan angles must be between 0° and 150°, the thickness between 0° and 30°.": MESSAGES.ads,
+  "The upper edge plus the widest fan must stay within 90° (straight down), and the thickness between 0° and 30°.":
+    MESSAGES.ass,
+  "Fan width 0–180°, slice thickness 0–90°.": MESSAGES.aat,
+  "Both mount angles must be from 0° to 90° below horizontal.": MESSAGES.mnt,
+};
+
+/** A recorded message as this page words it. */
+const asReworded = (recordedText: unknown): unknown =>
+  typeof recordedText === "string" ? (REWORDED[recordedText] ?? recordedText) : recordedText;
 const NO_SONAR = "Tick at least one sonar to see its sections.";
 const CHECKS = Object.keys(MESSAGES);
 
@@ -497,15 +632,25 @@ describe("checkSettings: the validation messages (lines 249 to 263)", () => {
     ["dep", "a space", { dep: " " }, "dep"],
     ["dep", "text", { dep: "abc" }, "dep"],
     ["dep", "a comma decimal", { dep: "0,5" }, ""],
-    ["dep", "an exponent", { dep: "1e3" }, ""],
-    ["dep", "the largest number", { dep: "1e308" }, ""],
+    ["dep", "a plain number", { dep: "1000" }, ""],
+    ["dep", "an exponent is no number", { dep: "1e3" }, "dep"],
+    ["dep", "a plus sign is no number", { dep: "+3" }, "dep"],
+    ["dep", "a leading zero", { dep: "007" }, ""],
+    ["dep", "a lone minus", { dep: "-" }, "dep"],
+    ["dep", "a lone point", { dep: "." }, "dep"],
+    ["dep", "a lone comma", { dep: "," }, "dep"],
+    // The limits of 12,000 m and 200 kn are in src/limits.test.ts.
+    ["dep", "a plain number at the limit", { dep: "12000" }, ""],
+    ["dep", "an exponent at the limit is no number", { dep: "1.2e4" }, "dep"],
     ["dep", "too large to be a number", { dep: "1e309" }, "dep"],
     // sog: over 0
     ["sog", "0", { sog: "0" }, "sog"],
     ["sog", "just over 0", { sog: "0.01" }, ""],
     ["sog", "negative", { sog: "-1" }, "sog"],
     ["sog", "blank", { sog: "" }, "sog"],
-    ["sog", "hex", { sog: "0x2" }, ""],
+    ["sog", "hex is no number", { sog: "0x2" }, "sog"],
+    ["sog", "a plus sign is no number", { sog: "+2" }, "sog"],
+    ["sog", "a leading zero", { sog: "02" }, ""],
     ["sog", "0 in km/h", { sog: "0", sogu: "kmh" }, "sog"],
     // ssr: over 0, with side imaging
     ["ssr", "0", { ssr: "0" }, "ssr"],
@@ -525,9 +670,10 @@ describe("checkSettings: the validation messages (lines 249 to 263)", () => {
     ["zt", "just under 0", { zt: "-0.01" }, "zt"],
     ["zt", "blank", { zt: "" }, "zt"],
     ["zt", "negative, live sonar not ticked", { zt: "-1", ...OFF.at }, ""],
-    // a2d: every 2D angle over 0 and under 120, with 2D
+    // a2d: every 2D angle from 0.1 and under 120, with 2D
     ["a2d", "first angle 0", { cone0: "0" }, "a2d"],
-    ["a2d", "first angle just over 0", { cone0: "0.01" }, ""],
+    ["a2d", "first angle at 0.1", { cone0: "0.1" }, ""],
+    ["a2d", "first angle just under 0.1", { cone0: "0.0999" }, "a2d"],
     ["a2d", "first angle just under 120", { cone0: "119.99" }, ""],
     ["a2d", "first angle 120", { cone0: "120" }, "a2d"],
     ["a2d", "second angle 120", { cone1: "120" }, "a2d"],
@@ -536,16 +682,18 @@ describe("checkSettings: the validation messages (lines 249 to 263)", () => {
     ["a2d", "an angle blank", { cone1: "" }, "a2d"],
     ["a2d", "an angle negative", { cone0: "-1" }, "a2d"],
     ["a2d", "0, 2D not ticked", { cone0: "0", ...OFF["2d"] }, ""],
-    // ads: every down angle over 0 and under 150, the thickness over 0 and under 30, with down imaging
+    // ads: every down angle from 0.1 and under 150, the thickness from 0.1 and under 30, with down imaging
     ["ads", "first angle 0", { down0: "0" }, "ads"],
-    ["ads", "first angle just over 0", { down0: "0.01" }, ""],
+    ["ads", "first angle at 0.1", { down0: "0.1" }, ""],
+    ["ads", "first angle just under 0.1", { down0: "0.0999" }, "ads"],
     ["ads", "first angle just under 150", { down0: "149.99" }, ""],
     ["ads", "first angle 150", { down0: "150" }, "ads"],
     ["ads", "second angle 150", { down1: "150" }, "ads"],
     ["ads", "second angle 0", { down1: "0" }, "ads"],
     ["ads", "an angle blank", { down1: "" }, "ads"],
     ["ads", "thickness 0", { dst: "0" }, "ads"],
-    ["ads", "thickness just over 0", { dst: "0.01" }, ""],
+    ["ads", "thickness at 0.1", { dst: "0.1" }, ""],
+    ["ads", "thickness just under 0.1", { dst: "0.0999" }, "ads"],
     ["ads", "thickness just under 30", { dst: "29.99" }, ""],
     ["ads", "thickness 30", { dst: "30" }, "ads"],
     ["ads", "thickness blank", { dst: "" }, "ads"],
@@ -555,10 +703,11 @@ describe("checkSettings: the validation messages (lines 249 to 263)", () => {
       { down0: "0", dst: "0", ...OFF.ds },
       "",
     ],
-    // ass: every side angle over 0 and under 91, the edge 0 or more, the edge plus the widest
-    // fan 90 at most, the thickness over 0 and under 30, with side imaging
+    // ass: every side angle 0.1 or more, the edge 0 or more, the edge plus the widest fan 90 at
+    // most (which also keeps each fan under 91), the thickness over 0 and under 30, with side imaging
     ["ass", "a fan 0", { side1: "0" }, "ass"],
-    ["ass", "a fan just over 0", { side1: "0.01" }, ""],
+    ["ass", "a fan at 0.1", { side1: "0.1" }, ""],
+    ["ass", "a fan just under 0.1", { side1: "0.0999" }, "ass"],
     ["ass", "a fan negative", { side1: "-1" }, "ass"],
     ["ass", "a fan blank", { side1: "" }, "ass"],
     ["ass", "widest fan 90 with the edge at 0", { side0: "90", sso: "0" }, ""],
@@ -582,18 +731,21 @@ describe("checkSettings: the validation messages (lines 249 to 263)", () => {
     ["ass", "edge 30.3 and fan 59.7", { sso: "30.3", side0: "59.7" }, ""],
     ["ass", "edge blank", { sso: "" }, "ass"],
     ["ass", "thickness 0", { sst: "0" }, "ass"],
-    ["ass", "thickness just over 0", { sst: "0.01" }, ""],
+    ["ass", "thickness at 0.1", { sst: "0.1" }, ""],
+    ["ass", "thickness just under 0.1", { sst: "0.0999" }, "ass"],
     ["ass", "thickness just under 30", { sst: "29.99" }, ""],
     ["ass", "thickness 30", { sst: "30" }, "ass"],
     ["ass", "a fan 0, side imaging not ticked", { side1: "0", ...OFF.ss }, ""],
-    // aat: the width over 0 and 180 at most, the thickness over 0 and under 90, with live sonar
+    // aat: the width 0.1 or more and 180 at most, the thickness 0.1 or more and under 90, with live sonar
     ["aat", "width 0", { atw: "0" }, "aat"],
-    ["aat", "width just over 0", { atw: "0.01" }, ""],
+    ["aat", "width at 0.1", { atw: "0.1" }, ""],
+    ["aat", "width just under 0.1", { atw: "0.0999" }, "aat"],
     ["aat", "width 180", { atw: "180" }, ""],
     ["aat", "width just over 180", { atw: "180.01" }, "aat"],
     ["aat", "width blank", { atw: "" }, "aat"],
     ["aat", "thickness 0", { att: "0" }, "aat"],
-    ["aat", "thickness just over 0", { att: "0.01" }, ""],
+    ["aat", "thickness at 0.1", { att: "0.1" }, ""],
+    ["aat", "thickness just under 0.1", { att: "0.0999" }, "aat"],
     ["aat", "thickness just under 90", { att: "89.99" }, ""],
     ["aat", "thickness 90", { att: "90" }, "aat"],
     ["aat", "thickness blank", { att: "" }, "aat"],
@@ -671,6 +823,12 @@ describe("checkSettings: the validation messages (lines 249 to 263)", () => {
     ["hb_xm9hw", "", { down2: "149.99", side2: "86" }, ""],
     ["hb_xm920", "hb_xm9hw", { cone3: "120" }, "a2d"],
     ["hb_xm920", "hb_xm9hw", { cone3: "119.99" }, ""],
+    // A frequency both have is a field for each transducer, and each is checked.
+    ["hb_xm9hw", "hb_xm14hw", { side1: "0" }, "ass"],
+    ["hb_xm9hw", "hb_xm14hw", { side4: "0" }, "ass"],
+    ["hb_xm9hw", "hb_xm14hw", { side4: "55", down5: "75" }, ""],
+    ["hb_xm9hw", "hb_xm14hw", { down5: "150" }, "ads"],
+    ["hb_xm9hw", "hb_xm14hw", { cone3: "120" }, "a2d"],
   ])("%s with %j checks every frequency: %j", (first, second, over, keys) => {
     expect(failing(messagesOf(fieldsOf(over, first, second, "ml2")))).toBe(keys);
   });
@@ -714,6 +872,150 @@ describe("checkSettings: the validation messages (lines 249 to 263)", () => {
   });
 });
 
+describe("checkSettings: a message names what fails, and agrees with its check at the end values", () => {
+  // The message of a check, the field values that make it fail, and the words of the message
+  // that name the condition that failed. Each row also has its neighbour that passes below.
+  const naming: [keyof SettingsMessages, string, RawFields, string][] = [
+    ["ass", "a fan of 0", { side1: "0" }, "Each fan must be 0.1° or more"],
+    ["ass", "a fan of 0.0999", { side1: "0.0999" }, "Each fan must be 0.1° or more"],
+    ["ass", "a blank fan", { side1: "" }, "Each fan must be 0.1° or more"],
+    ["ass", "a negative fan", { side1: "-1" }, "Each fan must be 0.1° or more"],
+    ["ass", "an upper edge under 0", { sso: "-0.01" }, "the upper edge 0° or more"],
+    ["ass", "a blank upper edge", { sso: "" }, "the upper edge 0° or more"],
+    [
+      "ass",
+      "the edge plus the widest fan over 90",
+      { sso: "5.01", side0: "85" },
+      "the upper edge plus the widest fan within 90° (straight down)",
+    ],
+    ["ass", "a thickness of 0", { sst: "0" }, "the thickness from 0.1° to under 30°"],
+    ["ass", "a thickness of 0.0999", { sst: "0.0999" }, "the thickness from 0.1° to under 30°"],
+    ["ass", "a thickness of 30", { sst: "30" }, "the thickness from 0.1° to under 30°"],
+    ["aat", "a width of 0", { atw: "0" }, "Fan width from 0.1° to 180°"],
+    ["aat", "a width of 0.0999", { atw: "0.0999" }, "Fan width from 0.1° to 180°"],
+    ["aat", "a width over 180", { atw: "180.01" }, "Fan width from 0.1° to 180°"],
+    ["aat", "a thickness of 0", { att: "0" }, "slice thickness from 0.1° to under 90°"],
+    ["aat", "a thickness of 0.0999", { att: "0.0999" }, "slice thickness from 0.1° to under 90°"],
+    ["aat", "a thickness of 90", { att: "90" }, "slice thickness from 0.1° to under 90°"],
+    ["a2d", "a cone angle of 0", { cone0: "0" }, "Cone angles must be from 0.1° to under 120°"],
+    [
+      "a2d",
+      "a cone angle of 0.0999",
+      { cone0: "0.0999" },
+      "Cone angles must be from 0.1° to under 120°",
+    ],
+    ["a2d", "a cone angle of 120", { cone0: "120" }, "Cone angles must be from 0.1° to under 120°"],
+    [
+      "ads",
+      "a down angle of 0.0999",
+      { down0: "0.0999" },
+      "Fan angles must be from 0.1° to under 150°",
+    ],
+    ["ads", "a down angle of 150", { down0: "150" }, "Fan angles must be from 0.1° to under 150°"],
+    ["ads", "a thickness of 0.0999", { dst: "0.0999" }, "the thickness from 0.1° to under 30°"],
+    ["ads", "a thickness of 30", { dst: "30" }, "the thickness from 0.1° to under 30°"],
+    ["mnt", "a flat mount of 90", { atsb: "90" }, "the flat beam center from 0° to under 90°"],
+    ["mnt", "a flat mount under 0", { atsb: "-1" }, "the flat beam center from 0° to under 90°"],
+    [
+      "mnt",
+      "a forward mount over 90",
+      { atfa: "90.01" },
+      "The forward fan center must be from 0° to 90°",
+    ],
+    [
+      "mnt",
+      "a forward mount under 0",
+      { atfa: "-1" },
+      "The forward fan center must be from 0° to 90°",
+    ],
+  ];
+
+  it.each(naming)("%s: %s is refused with a message that names it", (key, _about, over, words) => {
+    const message = messagesOf(fieldsOf(over))[key];
+    expect(message).not.toBe("");
+    expect(message).toContain(words);
+  });
+
+  // The end value each message names as the last or first one the page takes, and its neighbour on
+  // the other side: the message says the end value is taken exactly where the check takes it.
+  const ends: [keyof SettingsMessages, string, RawFields, string][] = [
+    ["ass", "a fan of 90 with the edge at 0 is taken", { side0: "90", sso: "0" }, ""],
+    ["ass", "a fan of 90.01 with the edge at 0 is refused", { side0: "90.01", sso: "0" }, "ass"],
+    ["ass", "an upper edge of 0 is taken", { sso: "0" }, ""],
+    ["ass", "a thickness of 29.99 is taken", { sst: "29.99" }, ""],
+    ["ass", "a thickness of 30 is refused", { sst: "30" }, "ass"],
+    ["ass", "a thickness of 0.1 is taken", { sst: "0.1" }, ""],
+    ["ass", "a thickness of 0.0999 is refused", { sst: "0.0999" }, "ass"],
+    ["ass", "a fan of 0.1 is taken", { side0: "0.1", sso: "0" }, ""],
+    ["ass", "a fan of 0.0999 is refused", { side0: "0.0999", sso: "0" }, "ass"],
+    ["a2d", "a cone angle of 0.1 is taken", { cone0: "0.1" }, ""],
+    ["a2d", "a cone angle of 0.0999 is refused", { cone0: "0.0999" }, "a2d"],
+    ["ads", "a down angle of 0.1 is taken", { down0: "0.1" }, ""],
+    ["ads", "a down angle of 0.0999 is refused", { down0: "0.0999" }, "ads"],
+    ["ads", "a thickness of 0.1 is taken", { dst: "0.1" }, ""],
+    ["ads", "a thickness of 0.0999 is refused", { dst: "0.0999" }, "ads"],
+    ["aat", "a width of 180 is taken", { atw: "180" }, ""],
+    ["aat", "a width of 0.1 is taken", { atw: "0.1" }, ""],
+    ["aat", "a width of 0.0999 is refused", { atw: "0.0999" }, "aat"],
+    ["aat", "a width of 0 is refused", { atw: "0" }, "aat"],
+    ["aat", "a thickness of 0.1 is taken", { att: "0.1" }, ""],
+    ["aat", "a thickness of 0.0999 is refused", { att: "0.0999" }, "aat"],
+    ["aat", "a thickness of 89.99 is taken", { att: "89.99" }, ""],
+    ["aat", "a thickness of 90 is refused", { att: "90" }, "aat"],
+    ["mnt", "a forward mount of 90 is taken", { atfa: "90" }, ""],
+    ["mnt", "a flat mount of 89.99 is taken", { atsb: "89.99" }, ""],
+    ["mnt", "a flat mount of 90 is refused", { atsb: "90" }, "mnt"],
+    ["mnt", "both mounts of 0 are taken", { atsb: "0", atfa: "0" }, ""],
+  ];
+
+  it.each(ends)("%s: %s", (key, _about, over, keys) => {
+    expect(messagesOf(fieldsOf(over))[key] !== "").toBe(keys !== "");
+  });
+
+  it("takes a valid neighbour of each end value with no message", () => {
+    expect(failing(messagesOf(fieldsOf({ side1: "0.1", sso: "0", sst: "0.1", atw: "0.1" })))).toBe(
+      "",
+    );
+    expect(failing(messagesOf(fieldsOf({ att: "0.1", atsb: "0", atfa: "90" })))).toBe("");
+  });
+
+  // The limit 91 of a side fan never decides: a fan that fails it fails the edge plus the widest
+  // fan first, and a fan that passes the sum is under 91, so the sum alone is the limit.
+  it("has no limit of a side fan other than the one the edge plus the widest fan sets", () => {
+    for (const edge of ["0", "5", "30"]) {
+      for (const fan of ["0.1", "45", String(90 - Number(edge)), String(90.01 - Number(edge))]) {
+        const sum = Number(edge) + Number(fan);
+        const refused = messagesOf(fieldsOf({ sso: edge, side0: fan })).ass !== "";
+        expect([edge, fan, refused]).toEqual([edge, fan, sum > 90 + 1e-9]);
+      }
+    }
+  });
+});
+
+describe("sideAnglesFit: the angles of side imaging that Settings accepts, without the thickness", () => {
+  const side = (...angles: number[]): Pick<Settings, "side" | "sso" | "swmax"> => ({
+    side: angles.map((a) => ({ f: "", r: 0, a, def: a })),
+    sso: 0,
+    swmax: Math.max(...angles),
+  });
+
+  it.each<[string, Pick<Settings, "side" | "sso" | "swmax">, boolean]>([
+    ["fans of 36 and 85, the edge at 0", side(36, 85), true],
+    ["a fan of 90, the edge at 0", side(90), true],
+    ["a fan of 90.01, the edge at 0", side(90.01), false],
+    ["a fan of 200", side(200), false],
+    ["a fan of 0", side(36, 0), false],
+    ["a fan under 0", side(-1), false],
+    ["a fan that is no number", side(Number.NaN, 36), false],
+    ["the edge under 0", { ...side(36), sso: -0.01 }, false],
+    ["the edge plus the widest fan at 90", { ...side(85), sso: 5 }, true],
+    ["the edge plus the widest fan over 90", { ...side(85), sso: 5.01 }, false],
+    ["the edge that is no number", { ...side(36), sso: Number.NaN }, false],
+  ])("%s: %s", (_about, angles, fits) => {
+    expect(sideAnglesFit(angles)).toBe(fits);
+  });
+});
+
 describe("settingsView: where the messages go (line 264)", () => {
   it("shows each message in its element", () => {
     expect(settingsView(messagesOf(fieldsOf(ALL_BAD)))).toEqual({
@@ -753,8 +1055,10 @@ describe("isModified: the mark on the source line of a changed angle (line 265)"
     ["50.0", "50", false],
     ["50,0", "50", false],
     [" 50 ", "50", false],
-    ["5e1", "50", false],
-    ["0x32", "50", false],
+    ["5e1", "50", true],
+    ["0x32", "50", true],
+    ["+50", "50", true],
+    ["050", "50", false],
     ["51", "50", true],
     ["49.99", "50", true],
     ["", "50", true],
@@ -882,6 +1186,16 @@ describe("hiddenFor: what an element marked with sonars does (line 269)", () => 
     expect(hiddenFor(eq, "nope")).toBe(true);
     expect(hiddenFor(eq, "")).toBe(true);
   });
+
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"])(
+    "hides an element marked only with %s, a name every object has, and shows it for a sonar that is ticked beside it",
+    (name) => {
+      expect(hiddenFor(equipmentFrom("000000"), name)).toBe(true);
+      expect(hiddenFor(equipmentFrom("100000"), name)).toBe(true);
+      expect(hiddenFor(equipmentFrom("100000"), `${name} ss`)).toBe(false);
+      expect(hiddenFor(equipmentFrom("000000"), `${name} ss`)).toBe(true);
+    },
+  );
 });
 
 describe("equipmentView: with and without a sonar (lines 270 to 272)", () => {
@@ -973,13 +1287,34 @@ function recorded(at: string, section: string, key: string): RecordedPatch | und
   return patch;
 }
 
+/**
+ * The texts that the earlier page read as numbers and this page does not
+ * (decision of 2026-12-02: a field takes plain decimals only), with the plain
+ * decimal of the same number. The recording `dep-exponent` typed two of them,
+ * the depth `1e1` and the speed `0x2`. A check against the recording reads
+ * them as the plain decimals, which is the page the recording shows; what the
+ * page does with the typed texts is pinned in its own rows below.
+ */
+const PLAIN_OF_RECORDED: Readonly<Record<string, string>> = { "1e1": "10", "0x2": "2" };
+
+/** A recorded scenario with the texts of `PLAIN_OF_RECORDED` written as their plain decimals. */
+function plainFields(scenario: RecordedScenario): RecordedScenario {
+  const fields = Object.fromEntries(
+    Object.entries(scenario.fields).map(([id, value]) => [
+      id,
+      typeof value === "string" ? (PLAIN_OF_RECORDED[value] ?? value) : value,
+    ]),
+  );
+  return { ...scenario, fields };
+}
+
 /** What a recording started from, read from a file of its own: one a section equals holds another scenario. */
 function scenarioOf(name: string): RecordedScenario {
   const own = ["page", "set"]
     .map((section) => `${name}/light/${section}.json`)
     .find((path) => existsSync(`${RECORDED}/${path}`));
   if (own === undefined) throw new Error(`${name}: no file of its own to read the scenario from`);
-  return read<RecordedFile>(own).scenario;
+  return plainFields(read<RecordedFile>(own).scenario);
 }
 
 /** The html of an element the recording holds in full. */
@@ -1014,10 +1349,42 @@ const IN_CARD: [(typeof KEYS)[number], string][] = [
 
 const SCENARIOS = index.scenarios.map((scenario) => scenario.name);
 
+/**
+ * The combination of two transducers as the earlier page made it, taken from
+ * the combination the page makes now (the one difference of the decision of
+ * 2026-12-02): a frequency both have is listed once, with the first one's
+ * figures and no mark, and the second one's row for it (one of the last rows of the list) is left out. The
+ * recording holds a field for each row of the earlier lists only.
+ */
+function earlierCombination(first: string, second: string): ReturnType<typeof merged> {
+  const p = combined(first, second);
+  const [a, b] = [primary(first), Object.entries(TRANSDUCERS).find(([key]) => key === second)?.[1]];
+  if (b === undefined || second === first) return p;
+  const unmarked = (c: Cone, short: string): string => c.f.replace(` (${short})`, "");
+  const key = (c: Cone, short: string): string =>
+    `${c.n || ""}|${unmarked(c, short).replace(/ CHIRP$/, "")}`;
+  const list = (rows: readonly Cone[]): Cone[] => {
+    const shared = new Set(
+      rows.filter((c) => !c.sec && c.f.endsWith(` (${a.short})`)).map((c) => key(c, a.short)),
+    );
+    return rows
+      .filter((c) => !(c.sec && shared.has(key(c, b.short))))
+      .map((c) => (c.sec || !shared.has(key(c, a.short)) ? c : { ...c, f: unmarked(c, a.short) }));
+  };
+  return { ...p, cone: list(p.cone), down: list(p.down), side: list(p.side) };
+}
+
+/** The messages of a recorded scenario, from the settings its fields give for the earlier lists. */
+const earlierMessagesOf = (fields: RawFields): SettingsMessages =>
+  checkSettings(
+    parseSettings(fields, earlierCombination(String(fields["img-p"]), String(fields["img-s"]))),
+    equipmentOf(fields),
+  );
+
 /** What the functions write for a recorded scenario. */
 function viewOf(scenario: RecordedScenario): SectionView {
   return {
-    ...settingsView(messagesOf(scenario.fields)),
+    ...settingsView(earlierMessagesOf(scenario.fields)),
     ...equipmentView(equipmentOf(scenario.fields)),
   };
 }
@@ -1063,9 +1430,9 @@ describe("against the recorded page", () => {
       expect(was).toBeDefined();
       expect(Object.keys(patch).length).toBeGreaterThan(0);
       if (patch.text !== undefined) {
-        expect(patch.text).toBe(was?.text);
+        expect(patch.text).toBe(asReworded(was?.text));
         // A message has no markup: the element's html is its text.
-        expect(patch.text).toBe(was?.html);
+        expect(patch.text).toBe(asReworded(was?.html));
       }
       if (patch.hidden !== undefined) expect(patch.hidden).toBe(was?.hidden);
       expect(Object.keys(patch).filter((facet) => !["text", "hidden"].includes(facet))).toEqual([]);
@@ -1079,7 +1446,7 @@ describe("against the recorded page", () => {
       expect(written).not.toBeNull();
       expect(Object.keys(patch).sort()).toEqual(["hidden", "text"]);
       expect(patch.hidden).toBe(written?.[1] !== undefined);
-      expect(patch.text).toBe(written?.[2]);
+      expect(patch.text).toBe(asReworded(written?.[2]));
     });
 
     it("marks the source lines of the changed angles, and no other", () => {
@@ -1149,5 +1516,84 @@ describe("the speed in miles per hour and the way back from metres a second", ()
     expect(checkSettings(zero, eq, "ft").ssr).toBe("Enter a range greater than 0 ft.");
     expect(checkSettings(zero, eq, "ft").atr).toBe("Enter a range greater than 0 ft.");
     expect(checkSettings(zero, eq, "ft").zt).toBe("Enter 0 ft or more.");
+  });
+});
+
+describe("the recording dep-exponent, typed as the earlier page was given it", () => {
+  // The earlier page took the depth `1e1` and the speed `0x2` as numbers. This page does not:
+  // each field gets its message. The checks above read the same page typed as `10` and `2`.
+  const typed = {
+    ...scenarioOf("dep-exponent"),
+    fields: { ...scenarioOf("dep-exponent").fields, dep: "1e1", sog: "0x2" },
+  };
+
+  it("was recorded with no message on the depth or the speed", () => {
+    expect(recorded("dep-exponent/light", "set", "dep-err")?.hidden).toBe(true);
+    expect(recorded("dep-exponent/light", "set", "sog-err")?.hidden).toBe(true);
+  });
+
+  it("gives the depth and the speed their messages", () => {
+    const view = viewOf(typed);
+    expect(view["dep-err"]).toEqual({ text: MESSAGES.dep, hidden: false });
+    expect(view["sog-err"]).toEqual({ text: MESSAGES.sog, hidden: false });
+  });
+
+  it("gives no message once they are typed as plain decimals", () => {
+    const view = viewOf(scenarioOf("dep-exponent"));
+    expect(view["dep-err"]).toEqual({ text: "", hidden: true });
+    expect(view["sog-err"]).toEqual({ text: "", hidden: true });
+  });
+});
+
+describe("checkSettings: a field whose source is a provider (docs/design/live-data-providers.md 2, 3.3)", () => {
+  const all = { ss: true, "2d": true, ds: true, at: true } as Equipment;
+  const a = (dep: string, sog: string, sogu = "kn"): Settings =>
+    parseSettings(fieldsOf({ dep, sog, sogu }), combined("lowrance", ""));
+  const typed = { depth: "settings", sog: "settings" } as const;
+
+  it("defines the two texts once", () => {
+    expect(NO_DATA).toBe("No data");
+    expect(SPEED_IS_ZERO).toBe("Speed is 0.");
+  });
+
+  it("is as before for a typed field, with the fourth parameter absent or settings", () => {
+    const bad = a("0", "0");
+    expect(checkSettings(bad, all, "m", typed)).toEqual(checkSettings(bad, all, "m"));
+    expect(checkSettings(bad, all, "m").dep).toBe("Enter a depth greater than 0 m.");
+    expect(checkSettings(bad, all, "m").sog).toBe("Enter a speed greater than 0.");
+  });
+
+  it("says No data for a failing field whose source is a provider with no data", () => {
+    const bad = a("", "");
+    const m = checkSettings(bad, all, "m", { depth: "nodata", sog: "nodata" });
+    expect(m.dep).toBe(NO_DATA);
+    expect(m.sog).toBe(NO_DATA);
+  });
+
+  it("says Speed is 0. for a live speed of 0, and nothing for a live depth and speed that pass", () => {
+    const zero = a("5", "0");
+    const m = checkSettings(zero, all, "m", { depth: "live", sog: "live" });
+    expect(m.sog).toBe(SPEED_IS_ZERO);
+    expect(m.dep).toBe("");
+    const ok = checkSettings(a("5", "2"), all, "m", { depth: "live", sog: "live" });
+    expect(ok.dep).toBe("");
+    expect(ok.sog).toBe("");
+  });
+
+  it("changes only the field of the data point that is provider-sourced", () => {
+    const bad = a("0", "0");
+    const m = checkSettings(bad, all, "m", { depth: "nodata", sog: "settings" });
+    expect(m.dep).toBe(NO_DATA);
+    expect(m.sog).toBe("Enter a speed greater than 0.");
+    const n = checkSettings(bad, all, "m", { depth: "settings", sog: "nodata" });
+    expect(n.dep).toBe("Enter a depth greater than 0 m.");
+    expect(n.sog).toBe(NO_DATA);
+  });
+
+  it("leaves every other message as it was", () => {
+    const bad = { ...a("", ""), ssr: 0, atr: 0 };
+    const typedM = checkSettings(bad, all, "m");
+    const live = checkSettings(bad, all, "m", { depth: "nodata", sog: "nodata" });
+    expect({ ...live, dep: "", sog: "" }).toEqual({ ...typedM, dep: "", sog: "" });
   });
 });

@@ -231,7 +231,7 @@ test.describe("the transducers", () => {
     await expect(page.locator("#img-s option")).toHaveCount(5);
     await expect(page.locator("#live-p option")).toHaveText([
       "Humminbird MEGA Live 2",
-      "Other (enter your own)",
+      "Other live sonar (enter your own)",
     ]);
     await expect(page.locator("#live-p")).toHaveValue("ml2");
     await expect(page.locator("#at-n2")).toHaveText("Two, for Landscape Wide");
@@ -246,13 +246,22 @@ test.describe("the transducers", () => {
     await expect(page.locator('#data-list details[data-sub="dt-hb_xm920"] .inuse')).toHaveCount(1);
   });
 
-  test("a second transducer adds the frequencies the first has not", async ({ page }) => {
+  test("a second transducer adds its frequencies, one row for each transducer where both have one", async ({
+    page,
+  }) => {
     await page.locator("#img-s").selectOption("lowrance_nose");
     await expect(page.locator('label[for="down2"]')).toContainText(
       "455 kHz (nosecone), fan side to side",
     );
     await expect(page.locator("#down2")).toHaveValue("75");
+    // 800 kHz is the nosecone's only and keeps the third row, as on the earlier page; 455 kHz to the side
+    // is on both, a row for each, named by its transducer, the nosecone's after the rows of the earlier page.
+    await expect(page.locator('label[for="side0"]')).toContainText("455 kHz CHIRP (transom HD)");
+    await expect(page.locator('label[for="side2"]')).toContainText("800 kHz (nosecone)");
     await expect(page.locator("#side2")).toHaveValue("48");
+    await expect(page.locator('label[for="side3"]')).toContainText("455 kHz (nosecone)");
+    await expect(page.locator("#side3")).toHaveValue("85");
+    await expect(page.locator('label[for="cone2"]')).toContainText("83 kHz (nosecone)");
     await openSection(page, "vs");
     await expect(page.locator("#fds button")).toHaveCount(4);
     await expect(page.locator("#fq-note")).toContainText("Second transducer, ");
@@ -261,7 +270,7 @@ test.describe("the transducers", () => {
   test("the transducer named Other has no second one and every live sonar", async ({ page }) => {
     await page.locator("#img-p").selectOption("other");
     await expect(page.locator("#img-s-f")).toBeHidden();
-    await expect(page.locator("#live-p option")).toHaveCount(5);
+    await expect(page.locator("#live-p option")).toHaveCount(10);
     await expect(page.locator('#sec-ss > summary [data-n="side"]')).toHaveText("Side imaging");
   });
 
@@ -313,7 +322,9 @@ test.describe("the transducers", () => {
     await expect(page.locator('[data-src="cone0"]')).toHaveClass("src mod");
     await expect(page.locator('[data-src="cone1"]')).toHaveClass("src");
     await page.locator("#cone0").fill("130");
-    await expect(page.locator("#a2d-err")).toHaveText("Cone angles must be between 0° and 120°.");
+    await expect(page.locator("#a2d-err")).toHaveText(
+      "Cone angles must be from 0.1° to under 120°.",
+    );
     await page.locator("#atw").fill("100");
     await page.locator("#ang-reset").click();
     await expect(page.locator("#cone0")).toHaveValue("50");
@@ -337,7 +348,7 @@ test.describe("the transducers", () => {
     await expect(page.locator("#out-x")).toHaveText("17.3 m");
   });
 
-  test("All beams compared keeps what it showed under the message of a wrong setting", async ({
+  test("All beams compared empties its views and keeps its legends under the message of a wrong setting", async ({
     page,
   }) => {
     await openSection(page, "cmp");
@@ -357,13 +368,22 @@ test.describe("the transducers", () => {
     const before = await shown();
     await page.locator("#dep").fill("");
     await expect(page.locator("#cmp-serr")).toHaveText("Fix the depth in Settings.");
+    // The three views and the 3D view are empty; the legends, which name the beams ticked, stay.
+    const emptied = await shown();
+    expect(emptied).toEqual({
+      list: "",
+      above: "",
+      side: "",
+      legends: (before as { legends: unknown }).legends,
+      view: { digest: expect.any(Number), colours: 1 },
+    });
     // A beam is hidden while the setting is wrong: the chip is pressed, nothing is drawn again.
     await page.locator('#allb-chips .tog[data-bid="cone0"]').click();
     await expect(page.locator('#allb-chips .tog[data-bid="cone0"]')).toHaveAttribute(
       "aria-pressed",
       "false",
     );
-    expect(await shown()).toEqual(before);
+    expect(await shown()).toEqual(emptied);
     await expect(page.locator("#allb-cnt")).toHaveText("10 of 11 shown");
     // With the setting right again the section is drawn, without the beam.
     await page.locator("#dep").fill("10");

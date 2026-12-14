@@ -5,7 +5,7 @@
  * field: the section's own fields are given.
  */
 import { NO_VALUE } from "./format";
-import { checkSettings } from "./settings";
+import { checkSettings, providerFault, type SourceStates } from "./settings";
 import type {
   ElementPatch,
   Equipment,
@@ -49,6 +49,8 @@ interface BehindInput {
   readonly names: Pick<Names, "side" | "down">;
   readonly local: SectionLocal;
   readonly fmt: Formatter;
+  /** The state of the source of the depth and the speed: a provider says No data where a typed field says what to fix. */
+  readonly sources?: SourceStates;
 }
 
 /**
@@ -110,8 +112,9 @@ export function behindView(input: BehindInput): SectionView {
   const T = localNumber(local, FIELD_TIME);
   const p = localNumber(local, FIELD_POSITION);
   let message = "";
-  if (checkSettings(a, eq).sog) message = "Enter a speed in Settings.";
-  else if (!(T > 0)) message = "Enter the crossing time in seconds.";
+  if (checkSettings(a, eq, "m", input.sources).sog) {
+    message = providerFault(input.sources, "sog", a.ms) ?? "Enter a speed in Settings.";
+  } else if (!(T > 0)) message = "Enter the crossing time in seconds.";
   else if (!(p >= 0 && p <= 100)) message = "Enter a position from 0 to 100%.";
   view["db-err"] = shownIn(message);
   if (message) return { ...view, ...NO_RESULT };

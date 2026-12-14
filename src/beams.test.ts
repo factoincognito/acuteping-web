@@ -36,10 +36,11 @@ import {
   rtag,
   sideView,
 } from "./beams";
-import { createFormatter } from "./format";
+import { createFormatter, DASH_DOTTED, lineStyle } from "./format";
 import { equipment, parseSettings } from "./settings";
-import { combined, livePreset, namesOf, THICKNESS } from "./transducers";
+import { livePreset, merged, namesOf, primary, THICKNESS, TRANSDUCERS } from "./transducers";
 import type {
+  Cone,
   Ctx2D,
   RawFields,
   SavedValue,
@@ -328,11 +329,53 @@ const only = (...ids: string[]): Record<string, boolean> => ({
 });
 
 /**
+ * The first transducer joined with any second one, as the earlier page's `PC` joins them: also a
+ * second of another brand. The page itself takes only a second of the first one's brand;
+ * the numbers below are of the joined presets, so they hold for any pair.
+ */
+function combined(first: string, second: string): ReturnType<typeof merged> {
+  const s = Object.entries(TRANSDUCERS).find(([key]) => key === second)?.[1];
+  return s && second !== first ? merged(primary(first), s) : primary(first);
+}
+
+/**
+ * The combination of two transducers as the earlier page made it, taken from
+ * the combination the page makes now (the one difference of the decision of
+ * 2026-12-02): a frequency both have is listed once, with the first one's
+ * figures and no mark, and the second one's row for it (one of the last rows of the list) is left out. The
+ * recording holds the earlier lists, and so the earlier beams.
+ */
+function earlierCombination(first: string, second: string): ReturnType<typeof merged> {
+  const p = combined(first, second);
+  const [a, b] = [primary(first), Object.entries(TRANSDUCERS).find(([key]) => key === second)?.[1]];
+  if (b === undefined || second === first) return p;
+  const unmarked = (c: Cone, short: string): string => c.f.replace(` (${short})`, "");
+  const key = (c: Cone, short: string): string =>
+    `${c.n || ""}|${unmarked(c, short).replace(/ CHIRP$/, "")}`;
+  const list = (rows: readonly Cone[]): Cone[] => {
+    const shared = new Set(
+      rows.filter((c) => !c.sec && c.f.endsWith(` (${a.short})`)).map((c) => key(c, a.short)),
+    );
+    return rows
+      .filter((c) => !(c.sec && shared.has(key(c, b.short))))
+      .map((c) => (c.sec || !shared.has(key(c, a.short)) ? c : { ...c, f: unmarked(c, a.short) }));
+  };
+  return { ...p, cone: list(p.cone), down: list(p.down), side: list(p.side) };
+}
+
+/**
  * The fields of the page as it starts, for the given transducers, with some
  * changed: each angle field holds its preset's angle (legacy lines 209 to 220).
+ * `earlier`: the lists are those of the earlier page (`earlierCombination`).
  */
-function fieldsOf(over: RawFields, first: string, second: string, live: string): RawFields {
-  const p = combined(first, second);
+function fieldsOf(
+  over: RawFields,
+  first: string,
+  second: string,
+  live: string,
+  earlier = false,
+): RawFields {
+  const p = (earlier ? earlierCombination : combined)(first, second);
   const l = livePreset(live);
   const fields: Record<string, SavedValue> = {
     "img-p": first,
@@ -489,13 +532,23 @@ const caseNamed = (name: string): Case => {
   return found;
 };
 
-/** What the views get for a case. */
-function inputOf(c: Case, colours: Readonly<Record<string, string>> = LIGHT) {
+/**
+ * What the views get for a case. `earlier`: the transducers have the earlier
+ * page's lists, for the values that the earlier lines printed (the order of
+ * the arithmetic, `expectSection`).
+ */
+function inputOf(c: Case, colours: Readonly<Record<string, string>> = LIGHT, earlier = false) {
   const first = c.first ?? "lowrance";
   const second = c.second ?? "";
   const live = c.live ?? "at2";
-  const fields = fieldsOf(c.over ?? {}, first, second, live);
-  return inputFromFields(fields, { ...TICKED_AT_START, ...c.behind }, c.locale ?? "en-US", colours);
+  const fields = fieldsOf(c.over ?? {}, first, second, live, earlier);
+  return inputFromFields(
+    fields,
+    { ...TICKED_AT_START, ...c.behind },
+    c.locale ?? "en-US",
+    colours,
+    earlier,
+  );
 }
 
 /** What the views get for the fields of a page and its ticked beams. */
@@ -504,13 +557,17 @@ function inputFromFields(
   behind: Readonly<Record<string, boolean>>,
   locale: string,
   colours: Readonly<Record<string, string>>,
+  earlier = false,
 ) {
   const first = String(fields["img-p"]);
   const live = String(fields["live-p"]);
   const local: Record<string, number | string> = {};
   if (typeof fields.ssalign === "string") local.ssalign = fields.ssalign;
   return {
-    settings: parseSettings(fields, combined(first, String(fields["img-s"]))),
+    settings: parseSettings(
+      fields,
+      (earlier ? earlierCombination : combined)(first, String(fields["img-s"])),
+    ),
     eq: equipment(fields, livePreset(live)),
     ui: { behind },
     names: namesOf(first, live),
@@ -614,16 +671,24 @@ describe("the beams of the page (beamList, lines 975 to 986)", () => {
     ]);
   });
 
-  it("lists two Humminbird transducers with three side fans and the third down fan dotted", () => {
+  it("lists two Humminbird transducers with a side fan, cone and down fan for each frequency of each, the shared ones named by their transducer", () => {
     expect(listOf("Humminbird pair, MEGA Live 2")).toEqual([
-      '{"id":"side0","eq":"ss","name":"Side Imaging 455 kHz","maxr":244,"kf":1,"col":"var(--s1)","dash":"2 3"}',
-      '{"id":"side1","eq":"ss","name":"Side Imaging 800 kHz","maxr":76,"kf":1,"col":"var(--s1)","dash":"6 4"}',
-      '{"id":"side2","eq":"ss","name":"Side Imaging MEGA Imaging+","maxr":122,"kf":1,"col":"var(--s1)","dash":"2 3"}',
-      '{"id":"cone0","eq":"2d","name":"2D CHIRP Wide 140–200 kHz","kind":"cone","ang":42,"col":"var(--s3)","dash":""}',
-      '{"id":"cone1","eq":"2d","name":"2D CHIRP Narrow 180–240 kHz","kind":"cone","ang":25,"col":"var(--s2)","dash":""}',
-      '{"id":"down0","eq":"ds","name":"Down Imaging 455 kHz","maxr":122,"kind":"fan","ang":75,"th":3,"col":"var(--s4)","dash":"6 4"}',
-      '{"id":"down1","eq":"ds","name":"Down Imaging 800 kHz","maxr":38,"kind":"fan","ang":45,"th":3,"col":"var(--s5)","dash":"6 4"}',
-      '{"id":"down2","eq":"ds","name":"Down Imaging MEGA Imaging+","maxr":61,"kind":"fan","ang":75,"th":3,"col":"var(--s6)","dash":"2 3"}',
+      '{"id":"side0","eq":"ss","name":"Side Imaging 455 kHz (XM 9 HW)","maxr":244,"kf":1,"col":"var(--s1)","dash":"2 3"}',
+      '{"id":"side1","eq":"ss","name":"Side Imaging 800 kHz (XM 9 HW)","maxr":76,"kf":1,"col":"var(--s1)","dash":"6 4"}',
+      '{"id":"side2","eq":"ss","name":"Side Imaging MEGA Imaging+ (XM 9 HW)","maxr":122,"kf":1,"col":"var(--s1)","dash":"2 3"}',
+      '{"id":"side3","eq":"ss","name":"Side Imaging 455 kHz (XM 14 HW)","maxr":244,"kf":1,"col":"var(--s1)","dash":"2 3"}',
+      '{"id":"side4","eq":"ss","name":"Side Imaging 800 kHz (XM 14 HW)","maxr":76,"kf":0.6395348837209303,"col":"var(--s1)","dash":"2 3"}',
+      '{"id":"side5","eq":"ss","name":"Side Imaging MEGA Imaging+ (XM 14 HW)","maxr":152,"kf":1,"col":"var(--s1)","dash":"2 3"}',
+      '{"id":"cone0","eq":"2d","name":"2D CHIRP Wide 140–200 kHz (XM 9 HW)","kind":"cone","ang":42,"col":"var(--s3)","dash":""}',
+      '{"id":"cone1","eq":"2d","name":"2D CHIRP Narrow 180–240 kHz (XM 9 HW)","kind":"cone","ang":25,"col":"var(--s2)","dash":""}',
+      '{"id":"cone2","eq":"2d","name":"2D CHIRP Wide 140–200 kHz (XM 14 HW)","kind":"cone","ang":42,"col":"var(--s6)","dash":""}',
+      '{"id":"cone3","eq":"2d","name":"2D CHIRP Narrow 180–240 kHz (XM 14 HW)","kind":"cone","ang":25,"col":"var(--s3)","dash":""}',
+      '{"id":"down0","eq":"ds","name":"Down Imaging 455 kHz (XM 9 HW)","maxr":122,"kind":"fan","ang":75,"th":3,"col":"var(--s4)","dash":"6 4"}',
+      '{"id":"down1","eq":"ds","name":"Down Imaging 800 kHz (XM 9 HW)","maxr":38,"kind":"fan","ang":45,"th":3,"col":"var(--s5)","dash":"6 4"}',
+      '{"id":"down2","eq":"ds","name":"Down Imaging MEGA Imaging+ (XM 9 HW)","maxr":61,"kind":"fan","ang":75,"th":3,"col":"var(--s6)","dash":"2 3"}',
+      '{"id":"down3","eq":"ds","name":"Down Imaging 455 kHz (XM 14 HW)","maxr":122,"kind":"fan","ang":75,"th":3,"col":"var(--s6)","dash":"6 4"}',
+      '{"id":"down4","eq":"ds","name":"Down Imaging 800 kHz (XM 14 HW)","maxr":38,"kind":"fan","ang":45,"th":3,"col":"var(--s6)","dash":"6 4"}',
+      '{"id":"down5","eq":"ds","name":"Down Imaging MEGA Imaging+ (XM 14 HW)","maxr":76,"kind":"fan","ang":75,"th":3,"col":"var(--s6)","dash":"6 4"}',
       '{"id":"live","eq":"at","name":"MEGA Live 2 Down, fan across","kind":"at","ang":120,"th":20,"rot":false,"col":"var(--s7)","dash":"10 3 2 3"}',
       '{"id":"livel","eq":"at","name":"MEGA Live 2 Down, fan along keel","kind":"at","ang":120,"th":20,"rot":true,"col":"var(--s8)","dash":"10 3 2 3"}',
       '{"id":"livef","eq":"at","name":"MEGA Live 2 Forward","kind":"at","mode":"F","ang":120,"th":20,"col":"var(--s2)","dash":"10 3 2 3"}',
@@ -706,11 +771,19 @@ describe("the range of a beam and its tag (bRange line 1089, rtag lines 1094 to 
         "side0:40:range 40 m · ",
         "side1:40:range 40 m · ",
         "side2:40:range 40 m · ",
+        "side3:40:range 40 m · ",
+        "side4:40:range 40 m · ",
+        "side5:40:range 40 m · ",
         "cone0:10000:",
         "cone1:10000:",
+        "cone2:10000:",
+        "cone3:10000:",
         "down0:122:max depth 122 m · ",
         "down1:38:max depth 38 m · ",
         "down2:61:max depth 61 m · ",
+        "down3:122:max depth 122 m · ",
+        "down4:38:max depth 38 m · ",
+        "down5:76:max depth 76 m · ",
         "live:30:range 30 m · ",
         "livel:30:range 30 m · ",
         "livef:30:range 30 m · ",
@@ -766,7 +839,7 @@ describe("the range of a beam and its tag (bRange line 1089, rtag lines 1094 to 
     const a = { ssr: 40, atr: 30 };
     expect(rtag(f, a, { kf: 1, maxr: 40 })).toBe("range 40 m · ");
     expect(rtag(f, a, { kf: 1, maxr: 39.99 })).toBe("range 40 m (frequency max) · ");
-    expect(rtag(f, a, { kf: 1, maxr: 39.4 })).toBe("range 39 m (frequency max) · ");
+    expect(rtag(f, a, { kf: 1, maxr: 39.4 })).toBe("range 39.4 m (frequency max) · ");
     expect(rtag(f, a, { kind: "at" })).toBe("range 30 m · ");
     expect(rtag(f, a, { maxr: 305 })).toBe("max depth 305 m · ");
     expect(rtag(f, a, {})).toBe("");
@@ -931,8 +1004,8 @@ describe("the live sonar's beam on the bottom (atGeo, lines 988 to 1029, and atF
       "live mounts steep",
       [
         "921ce43c 129/369/129/82 | range 30 m · bottom from 4.1 m ahead to 28.3 m ahead, up to 9.0 m wide",
-        "7d7ce390 222/518/222/148 | range 30 m · a band of bottom across 135°, -1.5 to 1.7 m out (horizontally)",
-        "9f326566 228/532/228/152 | range 30 m · a band of bottom across 270°, -1.5 to 1.7 m out (horizontally)",
+        "e33e2b55 222/1036/222/75 | range 30 m · a band of bottom across 135°, 0.00 to 1.7 m out ahead and 0.00 to 1.5 m out behind (horizontally)",
+        "439ba4ba 228/1064/228/98 | range 30 m · a band of bottom across 270°, 0.00 to 1.7 m out ahead and 0.00 to 1.5 m out behind (horizontally)",
       ],
     ],
     [
@@ -970,7 +1043,7 @@ describe("the live sonar's beam on the bottom (atGeo, lines 988 to 1029, and atF
     [
       "invalid depth",
       [
-        "0fbd2528 123/369/123/82 | range 30 m · bottom from -0.00 m ahead to — m ahead, up to — m wide",
+        "0fbd2528 123/369/123/82 | range 30 m · bottom from 0.00 m ahead to — m ahead, up to — m wide",
         "f7a829fb 222/0/222/0 | range 30 m · doesn't reach the bottom",
         "4a5e27b6 228/0/228/0 | range 30 m · doesn't reach the bottom",
       ],
@@ -995,8 +1068,8 @@ describe("the live sonar's beam on the bottom (atGeo, lines 988 to 1029, and atF
       "invalid mount",
       [
         "ce9e8f6a 129/369/129/82 | range 30 m · bottom from 4.1 m behind to 28.3 m ahead, up to 8.5 m wide",
-        "31af90c0 222/518/222/148 | range 30 m · a band of bottom across 135°, -2.5 to 0.70 m out (horizontally)",
-        "47a3688a 228/532/228/152 | range 30 m · a band of bottom across 270°, -2.5 to 0.70 m out (horizontally)",
+        "9690ca3e 222/1036/222/75 | range 30 m · a band of bottom across 135°, 0.00 to 0.70 m out ahead and 0.00 to 2.5 m out behind (horizontally)",
+        "d8ecb0ef 228/1064/228/98 | range 30 m · a band of bottom across 270°, 0.00 to 0.70 m out ahead and 0.00 to 2.5 m out behind (horizontally)",
       ],
     ],
   ];
@@ -1085,7 +1158,7 @@ describe("the footprints seen from above (drawFootprint, lines 1100 to 1153)", (
     ["live fan 179.99999995, just a ring", null, ["h:d6181ea4:14684", "r:11:f1fec6b7"]],
     ["live fan 20 degrees, slice 5", null, ["h:e31c53ec:14530", "r:11:8a989e9b"]],
     ["live mounts at the edges", null, ["h:23a5b39a:11004", "r:11:8899ec78"]],
-    ["live mounts steep", null, ["h:124f55bb:14832", "r:11:b12f5e1f"]],
+    ["live mounts steep", null, ["h:ea627bff:14328", "r:11:c73fab8f"]],
     ["live slice 89.9 degrees", null, ["h:d8846550:14666", "r:11:e86f2add"]],
     ["side fans aimed at the center line", null, ["h:803766e0:14663", "r:11:95a793b3"]],
     ["side upper edge 0", null, ["h:1b456efa:14665", "r:11:2c452655"]],
@@ -1095,7 +1168,7 @@ describe("the footprints seen from above (drawFootprint, lines 1100 to 1153)", (
       null,
       [
         "h:fdf623c4:15575 x:10 m|20 m|30 m|40 m|↑ heading|port|starboard|20 m|10.0 m deep",
-        "r:Side Imaging 455 kHz=range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side; up to 1.4 m long front to back|Side Imaging 800 kHz=range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side; up to 1.4 m long front to back|Side Imaging MEGA Imaging+=range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side; up to 1.4 m long front to back|2D CHIRP Wide 140–200 kHz=7.7 m circle|2D CHIRP Narrow 180–240 kHz=4.4 m circle|Down Imaging 455 kHz=max depth 122 m · 15.3 m wide × 0.52–0.66 m long|Down Imaging 800 kHz=max depth 38 m · 8.3 m wide × 0.52–0.57 m long|Down Imaging MEGA Imaging+=max depth 61 m · 15.3 m wide × 0.52–0.66 m long|MEGA Live 2 Down, fan across=range 30 m · 34.6 m wide × 3.5–7.1 m long|MEGA Live 2 Down, fan along keel=range 30 m · 34.6 m long (front to back) × 3.5–7.1 m wide|MEGA Live 2 Forward=range 30 m · bottom from 2.7 m behind to 28.3 m ahead, up to 9.6 m wide|Landscape=range 30 m · a band of bottom across 120°, 17.3 to 28.3 m out (horizontally)",
+        "r:Side Imaging 455 kHz (XM 9 HW)=range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side; up to 1.4 m long front to back|Side Imaging 800 kHz (XM 9 HW)=range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side; up to 1.4 m long front to back|Side Imaging MEGA Imaging+ (XM 9 HW)=range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side; up to 1.4 m long front to back|2D CHIRP Wide 140–200 kHz (XM 9 HW)=7.7 m circle|2D CHIRP Narrow 180–240 kHz (XM 9 HW)=4.4 m circle|Down Imaging 455 kHz (XM 9 HW)=max depth 122 m · 15.3 m wide × 0.52–0.66 m long|Down Imaging 800 kHz (XM 9 HW)=max depth 38 m · 8.3 m wide × 0.52–0.57 m long|Down Imaging MEGA Imaging+ (XM 9 HW)=max depth 61 m · 15.3 m wide × 0.52–0.66 m long|MEGA Live 2 Down, fan across=range 30 m · 34.6 m wide × 3.5–7.1 m long|MEGA Live 2 Down, fan along keel=range 30 m · 34.6 m long (front to back) × 3.5–7.1 m wide|MEGA Live 2 Forward=range 30 m · bottom from 2.7 m behind to 28.3 m ahead, up to 9.6 m wide|Landscape=range 30 m · a band of bottom across 120°, 17.3 to 28.3 m out (horizontally)",
       ],
     ],
     ["Humminbird single, one live transducer", null, ["h:0e654c18:15609", "r:12:7a58fd88"]],
@@ -1103,11 +1176,8 @@ describe("the footprints seen from above (drawFootprint, lines 1100 to 1153)", (
     ["Lowrance nose cone, two live transducers", null, ["h:150a8521:14704", "r:11:d09027f0"]],
     ["sonars not equipped", null, ["h:f7b72499:8694", "r:7:b5a0e81a"]],
     ["only live sonar equipped", null, ["h:f42f5af6:8477", "r:5:0d267878"]],
-    [
-      "depth 305 m, the 2D cones' own limit",
-      "Cannot read properties of undefined (reading 'map')",
-      [NOT, NOT],
-    ],
+    // The earlier page threw here (a circle of radius 0 has no outline) and wrote neither element.
+    ["depth 305 m, the 2D cones' own limit", null, ["h:98bcccb7:1069", "r:2:9962076f"]],
     [
       "depth the next number over 305",
       null,
@@ -1121,11 +1191,12 @@ describe("the footprints seen from above (drawFootprint, lines 1100 to 1153)", (
       null,
       [
         "h:98bcccb7:1069 x:↑ heading|port|starboard|1 m|305.0 m deep",
-        "r:2D Medium CHIRP 83 kHz=max depth 305 m · 0.00 m circle|2D High CHIRP 200 kHz=max depth 305 m · 0.00 m circle",
+        "r:2D Medium CHIRP 83 kHz=max depth 305 m · a point straight below the transducer (not drawn)|2D High CHIRP 200 kHz=max depth 305 m · a point straight below the transducer (not drawn)",
       ],
     ],
     ["a depth under the cones' limit, 304", null, ["h:d3db66c8:1622", "r:2:0ff199d3"]],
-    ["depth equal to a down fan's limit, 46", null, ["h:44d5532f:4907", "r:11:4045dc5d"]],
+    // the 1075 kHz side fan's own range is 46 m: at this depth it reaches the bottom at one point (the earlier page gave "doesn't reach the bottom")
+    ["depth equal to a down fan's limit, 46", null, ["h:76d3d52f:6625", "r:11:8a6e35fc"]],
   ];
 
   it.each(cases)("%s", (name, thrown, expected) => {
@@ -1144,6 +1215,91 @@ describe("the footprints seen from above (drawFootprint, lines 1100 to 1153)", (
   });
 });
 
+describe("a depth equal to the greatest depth of a 2D cone: a circle of radius 0 (drawFootprint, lines 1121 to 1143)", () => {
+  // The earlier lines draw a circle of radius 0 as a fan without an outline, and throw. The page now draws the
+  // circle, which has no area, and the section's other views and the 3D view are written as for any other depth.
+  const CONES = only("cone0", "cone1");
+  const lowrance = (dep: string): ReturnType<typeof inputOf> =>
+    inputOf({ name: "x", over: { dep }, behind: CONES });
+  // Humminbird's "CHIRP Wide" and "CHIRP Narrow" cones have no greatest depth: the page takes 10,000 m.
+  const humminbird = (dep: string): ReturnType<typeof inputOf> =>
+    inputOf({ name: "x", first: "hb_xm9hw", live: "ml2", over: { dep }, behind: CONES });
+  const circles = (view: SectionView): string[] =>
+    (rows(view["fp-res"]?.html ?? "")?.list ?? []).map((row) => row.replace(/^[^=]*=(.*· )?/, ""));
+  const circleTags = (view: SectionView): string[] =>
+    [
+      ...(view["fp-svg"]?.html ?? "").matchAll(/<circle cx="170" cy="170" r="([\d.]+)" fill="var/g),
+    ].map(([, r]) => String(r));
+
+  it.each([
+    ["304.9 m, under the cones' greatest depth", "304.9", ["15.6 m circle", "15.6 m circle"]],
+    [
+      "305 m, equal to it",
+      "305",
+      [
+        "a point straight below the transducer (not drawn)",
+        "a point straight below the transducer (not drawn)",
+      ],
+    ],
+    ["305.1 m, over it", "305.1", ["doesn't reach the bottom", "doesn't reach the bottom"]],
+  ])("writes the footprints for %s and does not throw", (_name, dep, expected) => {
+    const view = footprintView(lowrance(dep));
+    expect(circles(view)).toEqual(expected);
+    expect(view["fp-svg"]?.html).not.toMatch(/NaN|Infinity/);
+  });
+
+  it("draws the circle of radius 0 as an element of the picture, with its outline style", () => {
+    const view = footprintView(lowrance("305"));
+    expect(circleTags(view)).toEqual(["0.0", "0.0"]);
+    expect(view["fp-svg"]?.html).toContain('<circle cx="170" cy="170" r="0.0" fill="var(--s3)"');
+    expect(view["fp-svg"]?.html).toContain('<circle cx="170" cy="170" r="0.0" fill="var(--s2)"');
+    expect(view["fp-svg"]?.html).toContain("305.0 m deep");
+  });
+
+  it.each([
+    ["9,999.9 m, under it", "9999.9", ["89.4 m circle", "89.4 m circle"]],
+    [
+      "10,000 m, equal to it",
+      "10000",
+      [
+        "a point straight below the transducer (not drawn)",
+        "a point straight below the transducer (not drawn)",
+      ],
+    ],
+  ])("does the same for a cone with no greatest depth, at %s", (_name, dep, expected) => {
+    const view = footprintView(humminbird(dep));
+    expect(circles(view).slice(0, 2)).toEqual(expected);
+    expect(view["fp-svg"]?.html).not.toMatch(/NaN|Infinity/);
+  });
+
+  it.each(["304.9", "305", "305.1", "10000"])(
+    "writes every view of the compared section, and paints the 3D view, at %s m",
+    (dep) => {
+      const input = dep === "10000" ? humminbird(dep) : lowrance(dep);
+      const keys = ["fp-svg", "fp-res"];
+      expect(Object.keys(compareView(input)).length).toBeGreaterThan(0);
+      expect(Object.keys(behindView(input)).length).toBeGreaterThan(0);
+      expect(Object.keys(footprintView(input)).sort()).toEqual([...keys].sort());
+      expect(Object.keys(sideView(input)).length).toBeGreaterThan(0);
+      expect(drawn(input).length).toBeGreaterThan(0);
+    },
+  );
+
+  it("sorts a circle of radius 0 with the other circles, as a circle of its radius", () => {
+    // The circles are drawn from the widest to the narrowest; one of radius 0 comes last.
+    const input = inputOf({
+      name: "x",
+      first: "hb_xm9hw",
+      live: "ml2",
+      over: { dep: "10000" },
+      behind: only("cone0", "cone1", "side0"),
+    });
+    const view = footprintView(input);
+    expect(view["fp-svg"]?.html).not.toMatch(/NaN|Infinity/);
+    expect(circleTags(view)).toEqual(["0.0", "0.0"]);
+  });
+});
+
 describe("the footprints' rings and scale bar at the limits of their steps (drawFootprint, lines 1124 to 1131)", () => {
   // The rows of this describe were added after the module was written, for survivors of the mutation round
   // (commit c8a9275): changes of the ring step and of the scale bar that the other rows could not tell.
@@ -1159,7 +1315,7 @@ describe("the footprints' rings and scale bar at the limits of their steps (draw
       { name: "x", over: { dep: "2", ssr: "2.5" }, behind: SIDE_ONLY },
       [
         "h:22fad626:2832 x:1 m|↑ heading|port|starboard|1 m|2.0 m deep",
-        "r:SideScan 455 kHz CHIRP=range 3 m · 3.0 m wide strip of bottom: from under the boat out to 1.5 m each side; up to 0.09 m long front to back",
+        "r:SideScan 455 kHz CHIRP=range 2.5 m · 3.0 m wide strip of bottom: from under the boat out to 1.5 m each side; up to 0.09 m long front to back",
       ],
     ],
     [
@@ -1271,7 +1427,7 @@ describe("the footprints' rings and scale bar at the limits of their steps (draw
       { name: "x", over: { dep: "10", atr: "144.5" }, behind: LIVE_ONLY },
       [
         "h:9d2248b6:3766 x:20 m|40 m|60 m|80 m|100 m|120 m|140 m|↑ heading|port|starboard|100 m|10.0 m deep",
-        "r:ActiveTarget 2 Forward=range 145 m · bottom from 4.1 m behind to 144.2 m ahead, up to 27.2 m wide",
+        "r:ActiveTarget 2 Forward=range 144.5 m · bottom from 4.1 m behind to 144.2 m ahead, up to 27.2 m wide",
       ],
     ],
     [
@@ -1357,17 +1513,27 @@ const SECTION_KEYS = [
 ] as const;
 
 /** What a row of the arithmetic describes sets: the transducers and the fields that differ; all beams are ticked. */
-type Spec = Pick<Case, "first" | "second" | "live" | "over">;
+type Spec = Pick<Case, "first" | "second" | "live" | "over" | "behind">;
 
 /**
  * The whole section for one input: the scene and the canvas log as part 4 tells them, and each
  * element of the section (a long html as its digest and length, a list of rows as their number and digest).
  */
 function expectSection(label: string, spec: Spec, scene: string, log: string, views: string[]) {
-  const input = inputOf({ name: label, behind: ALL, ...spec });
-  expect(sceneSum(buildScene(input))).toBe(scene);
-  expect(logSum(drawn(input))).toBe(log);
-  expect(toldOf(compareView(input), SECTION_KEYS, false)).toEqual(views);
+  const got = sectionOf(label, spec);
+  expect(got.scene).toBe(scene);
+  expect(got.log).toBe(log);
+  expect(got.views).toEqual(views);
+}
+
+/** What `expectSection` compares for one input: the scene, the canvas log and the elements of the section. */
+function sectionOf(label: string, spec: Spec) {
+  const input = inputOf({ name: label, behind: ALL, ...spec }, LIGHT, true);
+  return {
+    scene: sceneSum(buildScene(input)),
+    log: logSum(drawn(input)),
+    views: toldOf(compareView(input), SECTION_KEYS, false),
+  };
 }
 
 describe("the order of floating-point arithmetic at typed values (round 1 of the review of PR #82)", () => {
@@ -1388,11 +1554,11 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
       "5121:d400a176",
       [
         "h:13199bd0:1866",
-        "r:11:7c03eb93",
+        "r:11:4ca2df5d",
         "h:fa7e834b:7069 {viewBox=0 0 340 262}",
-        "r:11:8d92cb3e",
+        "r:11:fa8cef90",
         "h:66b78326:3292 {viewBox=0 0 340 262}",
-        "r:11:151450dd",
+        "r:11:dfa0b9a7",
         "t: [hidden]",
       ],
     ],
@@ -1426,18 +1592,21 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
         "t: [hidden]",
       ],
     ],
+    // The side range here equals the depth: the side fans reach the bottom at one point, so the scene, the
+    // footprints, the view from behind and the side view's rows differ from what the earlier page printed
+    // (it said "doesn't reach the bottom"); their values are the port's, set by that decision.
     [
       "depth 4.9, ranges 4.9 and the next number up",
       { over: { dep: "4.9", ssr: "4.9", atr: "4.900000000000001" } },
-      "4.9/6/910/90 a3b49008",
-      "8268:34cc8c32",
+      "4.9/6/1038/94 be298da4",
+      "9328:bffe73dc",
       [
-        "h:6819e757:7091",
-        "r:11:89164545",
-        "h:78f9fa68:6944 {viewBox=0 0 340 200}",
-        "r:11:ecd373bd",
+        "h:93c372cd:10527",
+        "r:11:c173c524",
+        "h:947e9370:7380 {viewBox=0 0 340 200}",
+        "r:11:1bd49ca3",
         "h:a812a1f6:3764 {viewBox=0 0 340 199}",
-        "r:11:87290c60",
+        "r:11:150edcad",
         "t: [hidden]",
       ],
     ],
@@ -1463,7 +1632,7 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
       "9971:d70f64c9",
       [
         "h:a861cf56:12706",
-        "r:10:83fe5f33",
+        "r:10:5776a59b",
         "h:092f8e1b:4046 {viewBox=0 0 340 44}",
         "r:10:d4c5d742",
         "h:1f32c784:3535 {viewBox=0 0 340 43}",
@@ -1471,21 +1640,8 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
         "t: [hidden]",
       ],
     ],
-    [
-      "depth 0.05, LiveScope Plus",
-      { live: "lvs34", over: { dep: "0.05" } },
-      "0.05/33/1120/94 d777e84d",
-      "9971:d70f64c9",
-      [
-        "h:a861cf56:12706",
-        "r:10:e6abcb8e",
-        "h:092f8e1b:4046 {viewBox=0 0 340 44}",
-        "r:10:fcd6bd33",
-        "h:1f32c784:3535 {viewBox=0 0 340 43}",
-        "r:10:168fbd1e",
-        "t: [hidden]",
-      ],
-    ],
+    // Not a pair the page offers now (the live sonar AT2 with a Humminbird first transducer). The row stays: its
+    // views are the earlier lines' own numbers at this pair; at an offered pair they would be the port's.
     [
       "Humminbird 1400, MEGA fan 107.6, depth 46.8",
       { first: "hb_xm14hw", over: { dep: "46.8", down2: "107.6" } },
@@ -1520,6 +1676,7 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
     // of the order of operations of 34 formulas that passed every row above and change the page for typed
     // input. Each row is a page as a visitor sets it (all beams ticked, one or two decimals); ten of them
     // together show all 34 (found by drawing 3,000 such pages with each change and keeping a small cover).
+    // Not a pair the page offers now (the live sonar AT2 with a Humminbird first transducer); kept, as the row above.
     [
       "typed input 1: hb_xm14hw and hb_xm9hw, at2, depth 3.7",
       {
@@ -1544,19 +1701,22 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
       "8905:d6c44d91",
       [
         "h:920e74c5:7317",
-        "r:13:b1f2d492",
+        "r:13:d263d442",
         "h:693bf6d8:8403 {viewBox=0 0 340 200}",
-        "r:13:8c8fec21",
+        "r:13:c217c3cd",
         "h:a32adc77:4102 {viewBox=0 0 340 201}",
-        "r:13:0ea8bad3",
+        "r:13:fcee704f",
         "t: [hidden]",
       ],
     ],
+    // The earlier lines printed this row with the live sonar LiveScope Plus, which the page does not offer with a
+    // Humminbird first transducer. With ML2, which it offers, the scene, the log and the first view are still the
+    // earlier lines'; the hashes of the three live views (`r:12:`) are the port's own, not printed by the earlier lines.
     [
-      "typed input 2: hb_xm920, lvs34, depth 18.6",
+      "typed input 2: hb_xm920, ml2, depth 18.6",
       {
         first: "hb_xm920",
-        live: "lvs34",
+        live: "ml2",
         over: {
           dep: "18.6",
           ssr: "141.1",
@@ -1580,15 +1740,15 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
           side2: "45.3",
         },
       },
-      "18.6/105/1337/100 dce4f4c6",
-      "11792:52050c5c",
+      "18.6/105/1337/101 a3a76bff",
+      "11801:20e1e0db",
       [
-        "h:cf61d15e:15963",
-        "r:12:c0632770",
+        "h:ecf81385:16107",
+        "r:12:07c0fc47",
         "h:3f80fd03:5299 {viewBox=0 0 340 73}",
-        "r:12:48eaafa4",
+        "r:12:f2683442",
         "h:69791e35:4428 {viewBox=0 0 340 166}",
-        "r:12:db17f546",
+        "r:12:5eaff1e8",
         "t: [hidden]",
       ],
     ],
@@ -1616,11 +1776,11 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
       "9946:2657eb17",
       [
         "h:6467bb30:12153",
-        "r:10:88980479",
+        "r:10:8f816ee5",
         "h:06e37885:5220 {viewBox=0 0 340 127}",
-        "r:10:f88fb666",
+        "r:10:a6e3016e",
         "h:e1c1ac4f:4060 {viewBox=0 0 340 126}",
-        "r:10:0a00985f",
+        "r:10:89c5796b",
         "t: [hidden]",
       ],
     ],
@@ -1650,15 +1810,15 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
           side1: "30.78",
         },
       },
-      "13.69/104/1120/94 cb651167",
-      "10003:3aa097d3",
+      "13.69/104/1120/95 de29f4a7",
+      "10012:993ff8e9",
       [
-        "h:5c8e6d5f:13210",
-        "r:10:a8153b0f",
+        "h:7ed7947a:13354",
+        "r:10:6c5c7f1c",
         "h:9664ef58:4733 {viewBox=0 0 340 99}",
-        "r:10:669eb5bd",
+        "r:10:39f2a355",
         "h:342da17d:3673 {viewBox=0 0 340 65}",
-        "r:10:7a152014",
+        "r:10:29008850",
         "t: [hidden]",
       ],
     ],
@@ -1691,11 +1851,11 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
       "7044:82d788b6",
       [
         "h:3734c405:5396",
-        "r:10:85bd9957",
+        "r:10:89c29957",
         "h:987c1a98:6304 {viewBox=0 0 340 168}",
-        "r:10:be268f58",
+        "r:10:86f7b590",
         "h:e2e4bffb:3386 {viewBox=0 0 340 168}",
-        "r:10:48398d0c",
+        "r:10:f98e7426",
         "t: [hidden]",
       ],
     ],
@@ -1719,18 +1879,20 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
           ssalign: "center",
         },
       },
-      "5.12/81/992/90 5cf44a18",
-      "8911:d14c6066",
+      "5.12/81/992/91 425f69af",
+      "8920:0a9a2a48",
       [
-        "h:2bc26f25:9498",
-        "r:10:f08d50cc",
+        "h:6a54b9c8:9642",
+        "r:10:4129d279",
         "h:9bdd72ca:5573 {viewBox=0 0 340 61}",
-        "r:10:3e1a7df2",
+        "r:10:d49c0baa",
         "h:725c5952:3276 {viewBox=0 0 340 53}",
-        "r:10:bba7d084",
+        "r:10:973c3b6c",
         "t: [hidden]",
       ],
     ],
+    // Not a pair the page offers now (a Lowrance second transducer and the live sonar AT2XL with a Humminbird first
+    // transducer); kept, as the first row of this describe at such a pair.
     [
       "typed input 7: hb_xm14cmsi and lowrance, at2xl, depth 8",
       {
@@ -1787,11 +1949,11 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
       "5651:d6dbc53f",
       [
         "h:4fd42f98:3550",
-        "r:11:2b6160c3",
+        "r:11:73f0ceff",
         "h:a4c5c60d:6884 {viewBox=0 0 340 159}",
-        "r:11:3c3daffc",
+        "r:11:640ac910",
         "h:66bbfd44:3339 {viewBox=0 0 340 262}",
-        "r:11:c48138d3",
+        "r:11:c8c20d1b",
         "t: [hidden]",
       ],
     ],
@@ -1825,6 +1987,8 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
         "t: [hidden]",
       ],
     ],
+    // Not a pair the page offers now (the first transducer "other" offers no second one); kept, as the first row of
+    // this describe at such a pair.
     [
       "typed input 10: other and lowrance_nose, ml2, depth 0.4",
       {
@@ -1850,11 +2014,218 @@ describe("the order of floating-point arithmetic at typed values (round 1 of the
       "11712:7ea0616d",
       [
         "h:e6a1be04:14906",
-        "r:12:212d5f39",
+        "r:12:70110981",
         "h:b1350c26:4954 {viewBox=0 0 340 50}",
-        "r:12:4578ebc3",
+        "r:12:09e086ff",
         "h:494b2b14:4075 {viewBox=0 0 340 56}",
-        "r:12:7285a77b",
+        "r:12:8cf0f10f",
+        "t: [hidden]",
+      ],
+    ],
+    // The next three rows were added in one round over the order of arithmetic of the whole module).
+    // Rows 11 and 12 show `Math.tan(x)` written as `Math.sin(x) / Math.cos(x)` at the side fan's inner and outer edge
+    // (lines 347, 505, 731 and 1171) and `Rf * Rf - d * d` as `(Rf - d) * (Rf + d)` (line 558); row 13 shows
+    // `p[0] * s` of the side view's outline written as `p[0] / (1 / s)` (line 929), a coordinate at a tie of its
+    // first decimal, with two beams ticked. Views are printed by the earlier lines; the scene and the log are the
+    // port's, and equal the earlier lines' when the earlier fill (`fanTriangles`) is asked for.
+    // Not a pair the page offers now (the live sonar AT2XL with a Humminbird first transducer); kept, as the first
+    // row of this describe at such a pair.
+    [
+      "typed input 11: hb_xm9hw, at2xl, depth 8.69",
+      {
+        first: "hb_xm9hw",
+        live: "at2xl",
+        over: { dep: "8.69", sso: "12.6", side0: "24.3", side1: "12.3", side2: "23.3" },
+      },
+      "8.69/43/1561/102 ecd16350",
+      "13603:0e854fa0",
+      [
+        "h:4573f435:17458",
+        "r:13:7f6a58f5",
+        "h:476be670:5347 {viewBox=0 0 340 78}",
+        "r:13:fea1040c",
+        "h:431b399b:4512 {viewBox=0 0 340 88}",
+        "r:13:74e1724d",
+        "t: [hidden]",
+      ],
+    ],
+    // Not a pair the page offers now (the live sonar AT2 with a Humminbird first transducer); kept, as the first row
+    // of this describe at such a pair.
+    [
+      "typed input 12: hb_xm14hw, at2, depth 16.58",
+      {
+        first: "hb_xm14hw",
+        over: {
+          dep: "16.58",
+          atr: "99.37",
+          atw: "177.54",
+          att: "12.3",
+          side0: "10.4",
+          side2: "66.71",
+        },
+      },
+      "16.58/110/1562/102 3e1491a9",
+      "13610:abb5f568",
+      [
+        "h:ccd7ca1f:17815",
+        "r:13:2f5c9405",
+        "h:f0a9b34c:5805 {viewBox=0 0 340 69}",
+        "r:13:40c933f5",
+        "h:ed2b76a9:4548 {viewBox=0 0 340 69}",
+        "r:13:605e7c72",
+        "t: [hidden]",
+      ],
+    ],
+    // Not a pair the page offers now (the second transducer lowrance_nose with a Humminbird first transducer); kept,
+    // as the first row of this describe at such a pair.
+    [
+      "typed input 13: hb_xm920 and lowrance_nose, ml2, two beams, depth 40",
+      {
+        first: "hb_xm920",
+        second: "lowrance_nose",
+        live: "ml2",
+        behind: only("side0", "lives"),
+        over: {
+          dep: "40",
+          ssr: "120.30906552542001",
+          atr: "9.3",
+          atsb: "9.0",
+          sso: "2.41",
+          sst: "1.4",
+        },
+      },
+      "40/133/185/5 23e3af1d",
+      "1753:bb7ce3a8",
+      [
+        "h:242db6ff:4097",
+        "r:2:6d915b05",
+        "h:ac861ce6:1580 {viewBox=0 0 340 95}",
+        "r:2:fb5f3495",
+        "h:1c87f7c0:1151 {viewBox=0 0 340 262}",
+        "r:2:56b7138b",
+        "t: [hidden]",
+      ],
+    ],
+  ];
+
+  it.each(rows)("%s", (label, spec, scene, log, views) => {
+    expectSection(label, spec, scene, log, views);
+  });
+});
+
+describe("the order of floating-point arithmetic, rows added for the survivors of a mutation run (batch 1)", () => {
+  // Each row is an input a visitor can type (one or two decimals, or a number written in full) that
+  // shows one change of the order of the operations of a formula in `beams.ts` that the rows above
+  // do not show: line 447 (`h1 + ((h2 - h1) * j) / 6`, a division as a product by the reciprocal),
+  // line 488 (`2 * r.span`, the width of a ring's fan in the text), line 606
+  // (`Math.sqrt(Rc * Rc - d * d)`, the reach of a cone: the difference of squares written as
+  // `(Rc - d) * (Rc + d)`, and `d * d` as `d / (1 / d)`), line 741 (`Math.acos(H / R)`), line 1073
+  // (the cross product of the fill of the 3D bottom, one product spread over a difference) and line
+  // 1264 (`H * H` as `H / (1 / H)`). The values are the real source's own; the rows pin its current
+  // numbers, not an independent oracle.
+  const rows: [string, Spec, string, string, string[]][] = [
+    [
+      "depth 0.24, live range 1.13",
+      { over: { dep: "0.24", atr: "1.13" } },
+      "0.24/4/1346/96 b6a9152a",
+      "11764:ca13e05a",
+      [
+        "h:9c128cde:14618",
+        "r:11:af54933d",
+        "h:af529476:4373 {viewBox=0 0 340 56}",
+        "r:11:a0ad7a43",
+        "h:2202240c:3984 {viewBox=0 0 340 76}",
+        "r:11:d67a0feb",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 290.6",
+      { over: { dep: "290.6" } },
+      "290.6/192/520/85 fbb7b0ba",
+      "5217:1767063c",
+      [
+        "h:d6109db0:2376",
+        "r:11:5a811667",
+        "h:c1e73411:7147 {viewBox=0 0 340 262}",
+        "r:11:be750b06",
+        "h:1eb48529:3169 {viewBox=0 0 340 262}",
+        "r:11:9f7201a7",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 283.8",
+      { over: { dep: "283.8" } },
+      "283.8/188/520/85 f47f6935",
+      "5217:b300226d",
+      [
+        "h:e5df49c1:2629",
+        "r:11:a10465b5",
+        "h:ed17684c:7057 {viewBox=0 0 340 262}",
+        "r:11:8eb2e590",
+        "h:18824c63:3171 {viewBox=0 0 340 262}",
+        "r:11:353fdd89",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 1.4, live range 1.4000000000000001, live sonar other",
+      { live: "other", over: { dep: "1.4", atr: "1.4000000000000001" } },
+      "1.4/18/977/93 6b63aad0",
+      "8817:1548e839",
+      [
+        "h:9cb31597:10781",
+        "r:10:da31c688",
+        "h:6ed8e9fd:4937 {viewBox=0 0 340 56}",
+        "r:10:ca81725a",
+        "h:501c92ac:3783 {viewBox=0 0 340 199}",
+        "r:10:5b6589f1",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 305.00000000000006, live range 305.0000000000001, live sonar at2xl",
+      { live: "at2xl", over: { dep: "305.00000000000006", atr: "305.0000000000001" } },
+      "305.00000000000006/336/696/86 5d86cddf",
+      "6826:a4b40071",
+      [
+        "h:42fbe1be:4630",
+        "r:11:b038a966",
+        "h:77e5eb6c:8408 {viewBox=0 0 340 199}",
+        "r:11:db542418",
+        "h:7abd9ea3:3276 {viewBox=0 0 340 199}",
+        "r:11:5a55fcb7",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 302.52",
+      { over: { dep: "302.52" } },
+      "302.52/200/520/85 627355d8",
+      "5249:eab9b1e0",
+      [
+        "h:b7772563:2124",
+        "r:11:6d96ad7b",
+        "h:87ca154e:7641 {viewBox=0 0 340 262}",
+        "r:11:7a1684fa",
+        "h:3f7bb025:3258 {viewBox=0 0 340 262}",
+        "r:11:7bf799d3",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "fan width 107.5",
+      { over: { atw: "107.5" } },
+      "10/44/1345/96 bda8ce67",
+      "11821:5843276d",
+      [
+        "h:0a7b3965:14669",
+        "r:11:eba010bc",
+        "h:010a2421:4450 {viewBox=0 0 340 82}",
+        "r:11:d0e5beb2",
+        "h:c1f2f376:3901 {viewBox=0 0 340 95}",
+        "r:11:9c3e3171",
         "t: [hidden]",
       ],
     ],
@@ -1882,11 +2253,11 @@ describe("the exact limit of a side fan's reach (xO > xIn, legacy lines 523, 104
       "11259:6385202f",
       [
         "h:6ba426ff:12937",
-        "r:11:09934265",
+        "r:11:6ba5bab5",
         "h:c307c883:5906 {viewBox=0 0 340 73}",
-        "r:11:6f455c45",
+        "r:11:4c5a6c1b",
         "h:1fa874cd:3738 {viewBox=0 0 340 47}",
-        "r:11:3e169136",
+        "r:11:2d81b1d8",
         "t: [hidden]",
       ],
     ],
@@ -1897,11 +2268,11 @@ describe("the exact limit of a side fan's reach (xO > xIn, legacy lines 523, 104
       "11259:3f67b6d6",
       [
         "h:5010acd4:12764",
-        "r:11:c48c5285",
+        "r:11:55bcba55",
         "h:6dd3c9ad:5925 {viewBox=0 0 340 76}",
-        "r:11:27529248",
+        "r:11:536e35a0",
         "h:a4ac791f:3777 {viewBox=0 0 340 75}",
-        "r:11:350dd9db",
+        "r:11:1b427e7b",
         "t: [hidden]",
       ],
     ],
@@ -1912,11 +2283,11 @@ describe("the exact limit of a side fan's reach (xO > xIn, legacy lines 523, 104
       "11259:34236014",
       [
         "h:be4aa24d:12730",
-        "r:11:e432b081",
+        "r:11:f2048d49",
         "h:47d46440:5926 {viewBox=0 0 340 81}",
-        "r:11:5dcea4fb",
+        "r:11:54582587",
         "h:a78a7a7a:3784 {viewBox=0 0 340 80}",
-        "r:11:6e2ba1e5",
+        "r:11:0ca93949",
         "t: [hidden]",
       ],
     ],
@@ -1927,11 +2298,11 @@ describe("the exact limit of a side fan's reach (xO > xIn, legacy lines 523, 104
       "11259:bd99fbf0",
       [
         "h:5010acd4:12764",
-        "r:11:c48c5285",
+        "r:11:55bcba55",
         "h:f334eb33:5903 {viewBox=0 0 340 76}",
-        "r:11:27529248",
+        "r:11:536e35a0",
         "h:a4ac791f:3777 {viewBox=0 0 340 75}",
-        "r:11:350dd9db",
+        "r:11:1b427e7b",
         "t: [hidden]",
       ],
     ],
@@ -1942,11 +2313,11 @@ describe("the exact limit of a side fan's reach (xO > xIn, legacy lines 523, 104
       "11789:ea1edf3f",
       [
         "h:2d21e750:14482",
-        "r:11:9c3daaf2",
+        "r:11:d43dfe82",
         "h:b4dff977:6195 {viewBox=0 0 340 76}",
-        "r:11:11477d77",
+        "r:11:3bd1edcf",
         "h:a4ac791f:3777 {viewBox=0 0 340 75}",
-        "r:11:5ae3d9a8",
+        "r:11:3648f748",
         "t: [hidden]",
       ],
     ],
@@ -1954,6 +2325,157 @@ describe("the exact limit of a side fan's reach (xO > xIn, legacy lines 523, 104
 
   it.each(rows)("%s", (label, spec, scene, log, views) => {
     expectSection(label, spec, scene, log, views);
+  });
+});
+
+describe("a side fan whose range equals the depth reaches the bottom at one point, straight under the boat", () => {
+  // The SideScan section's beam view has it so (its "Bottom covered" row gives the strip 0.00 m wide); the
+  // footprints, the view from behind, the side view's rows and the 3D scene say the same at that end value.
+  const NO = "doesn't reach the bottom";
+  const STRIP = "0.00 m wide strip of bottom: from under the boat out to 0.00 m each side";
+  const BELOW = "9.999999999999998";
+  const ABOVE = "10.000000000000002";
+  const SIDES = only("side0", "side1");
+  const at = (ssr: string, over: RawFields = {}, locale = "en-US") =>
+    inputOf({ name: "x", over: { dep: "10", ssr, ...over }, behind: SIDES, locale });
+  const told = (view: SectionView, key: string): string[] =>
+    rows(view[key]?.html ?? "")?.list ?? [];
+
+  it("gives the footprints' rows the strip, as just over the end value does", () => {
+    const expected = [
+      `SideScan 455 kHz CHIRP=range 10 m · ${STRIP}; up to 0.35 m long front to back`,
+      `SideScan 1075 kHz CHIRP=range 10 m · ${STRIP}; up to 0.15 m long front to back`,
+    ];
+    expect(told(footprintView(at("10")), "fp-res")).toEqual(expected);
+    expect(told(footprintView(at(ABOVE)), "fp-res")).toEqual(expected);
+  });
+
+  it("draws both sides of each fan in the footprints, with no corner that is not a number", () => {
+    const svg = footprintView(at("10"))["fp-svg"]?.html ?? "";
+    expect(svg.match(/<polygon /g)?.length).toBe(4);
+    expect(svg).not.toContain("NaN");
+    expect(svg).not.toContain("Infinity");
+  });
+
+  it("gives the view from behind's rows the strip, and draws the bottom it touches", () => {
+    const view = behindView(at("10"));
+    expect(told(view, "allb-res")).toEqual([
+      `SideScan 455 kHz CHIRP=range 10 m · ${STRIP}`,
+      `SideScan 1075 kHz CHIRP=range 10 m · ${STRIP}`,
+    ]);
+    expect(told(behindView(at(ABOVE)), "allb-res")).toEqual(told(view, "allb-res"));
+    const svg = view["ssb-all"]?.html ?? "";
+    expect(svg.match(/stroke-width="3"/g)?.length).toBe(4);
+    expect(svg).not.toContain("NaN");
+  });
+
+  it("gives the side view's rows the length front to back, as just over the end value does", () => {
+    const expected = [
+      "SideScan 455 kHz CHIRP=range 10 m · up to 0.35 m front to back on the bottom",
+      "SideScan 1075 kHz CHIRP=range 10 m · up to 0.15 m front to back on the bottom",
+    ];
+    expect(told(sideView(at("10")), "side-res")).toEqual(expected);
+    expect(told(sideView(at(ABOVE)), "side-res")).toEqual(expected);
+  });
+
+  it("writes the strip in sv-SE as it writes any other", () => {
+    const sv = told(footprintView(at("10", {}, "sv-SE")), "fp-res");
+    expect(sv[0]).toBe(
+      "SideScan 455 kHz CHIRP=range 10 m · 0,00 m wide strip of bottom: from under the boat out to 0,00 m each side; up to 0,35 m long front to back",
+    );
+  });
+
+  it("covers a strip 0 wide when the reach is a hair above 0 and the inner edge is a hair from straight down but not at it", () => {
+    // sso 4.98 gives the widest fan an inner edge 0.02 degrees from straight down: at a depth of 10 m its inner
+    // distance is about 3.5 mm (under NO_GAP_UNDER) and the reach at ABOVE is about 0.2 micrometres (2e-7 m), so the reach is the nearer.
+    const input = at(ABOVE, { sso: "4.98" });
+    expect(told(footprintView(input), "fp-res")[0]).toContain(STRIP);
+    expect(told(behindView(input), "allb-res")[0]).toBe(
+      `SideScan 455 kHz CHIRP=range 10 m · ${STRIP}`,
+    );
+    expect(told(sideView(input), "side-res")[0]).toMatch(/front to back on the bottom$/);
+  });
+
+  it("keeps the rows just under the end value as they are: the range does not reach the bottom", () => {
+    const input = at(BELOW);
+    const none = [
+      `SideScan 455 kHz CHIRP=range 10 m · ${NO}`,
+      `SideScan 1075 kHz CHIRP=range 10 m · ${NO}`,
+    ];
+    expect(told(footprintView(input), "fp-res")).toEqual(none);
+    expect(told(behindView(input), "allb-res")).toEqual(none);
+    expect(told(sideView(input), "side-res")).toEqual(none);
+    expect(footprintView(input)["fp-svg"]?.html).not.toContain("<polygon");
+  });
+
+  it("keeps the rows just over the end value as they are", () => {
+    const input = at(ABOVE);
+    expect(told(footprintView(input), "fp-res")[0]).toContain(STRIP);
+    expect(told(behindView(input), "allb-res")[0]).toContain(STRIP);
+    expect(told(sideView(input), "side-res")[0]).toContain("up to 0.35 m");
+  });
+
+  it("covers nothing for a fan with a gap under the boat: the second frequency, its fans aimed at the center line", () => {
+    // The widest fan reaches straight down; the second is narrower and keeps its centre, so it has a gap under the boat.
+    const input = at("10", { ssalign: "center" });
+    expect(told(footprintView(input), "fp-res")).toEqual([
+      `SideScan 455 kHz CHIRP=range 10 m · ${STRIP}; up to 0.35 m long front to back`,
+      `SideScan 1075 kHz CHIRP=range 10 m · ${NO}`,
+    ]);
+    expect(told(behindView(input), "allb-res")).toEqual([
+      `SideScan 455 kHz CHIRP=range 10 m · ${STRIP}`,
+      `SideScan 1075 kHz CHIRP=range 10 m · ${NO}`,
+    ]);
+    expect(told(sideView(input), "side-res")).toEqual([
+      "SideScan 455 kHz CHIRP=range 10 m · up to 0.35 m front to back on the bottom",
+      `SideScan 1075 kHz CHIRP=range 10 m · ${NO}`,
+    ]);
+  });
+
+  it("covers nothing for fans with an upper edge of 0, whose inner edge is far from straight down", () => {
+    const input = at("10", { sso: "0" });
+    const none = [
+      `SideScan 455 kHz CHIRP=range 10 m · ${NO}`,
+      `SideScan 1075 kHz CHIRP=range 10 m · ${NO}`,
+    ];
+    expect(told(footprintView(input), "fp-res")).toEqual(none);
+    expect(told(behindView(input), "allb-res")).toEqual(none);
+    expect(told(sideView(input), "side-res")).toEqual(none);
+  });
+
+  it("reaches the bottom at a frequency's own greatest range that equals the depth", () => {
+    // The 1075 kHz fan goes to 46 m at most: at a depth of 46 m it just touches the bottom.
+    const input = inputOf({ name: "x", over: { dep: "46", ssr: "100" }, behind: SIDES });
+    expect(told(footprintView(input), "fp-res")[1]).toMatch(
+      /^SideScan 1075 kHz CHIRP=range 46 m \(frequency max\) · 0\.00 m wide strip of bottom: from under the boat out to 0\.00 m each side; up to /,
+    );
+    expect(told(behindView(input), "allb-res")[1]).toBe(
+      `SideScan 1075 kHz CHIRP=range 46 m (frequency max) · ${STRIP}`,
+    );
+    expect(told(sideView(input), "side-res")[1]).toMatch(
+      /up to [\d.]+ m front to back on the bottom$/,
+    );
+  });
+
+  it("adds the footprint of each side to the 3D scene, as just over the end value does", () => {
+    const end = buildScene(at("10"));
+    const above = buildScene(at(ABOVE));
+    const below = buildScene(at(BELOW));
+    expect(end.tris.length).toBe(above.tris.length);
+    expect(end.lines.length).toBe(above.lines.length);
+    expect(end.tris.length).toBeGreaterThan(below.tris.length);
+    expect(end.lines.length).toBe(below.lines.length + 4);
+    for (const t of end.tris) {
+      for (const p of t.p) for (const c of p) expect(Number.isNaN(c)).toBe(false);
+    }
+    for (const l of end.lines) {
+      for (const p of l.p) for (const c of p) expect(Number.isNaN(c)).toBe(false);
+    }
+  });
+
+  it("paints the 3D scene at the end value", () => {
+    const log = drawn(at("10"));
+    expect(log.length).toBeGreaterThan(0);
   });
 });
 
@@ -2097,7 +2619,7 @@ describe("the view from behind (drawBehind, lines 1036 to 1083)", () => {
       null,
       [
         "h:85d5c38f:5231 x:port|starboard|10.0 m deep {viewBox=0 0 340 82}",
-        "r:Side Imaging 455 kHz=range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side|Side Imaging 800 kHz=range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side|Side Imaging MEGA Imaging+=range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side|Landscape=range 30 m · 49.0 m wide on the bottom, side to side|MEGA Live 2 Forward=range 30 m · 9.6 m wide on the bottom, side to side|MEGA Live 2 Down, fan across (120°)=range 30 m · 34.6 m wide on the bottom|Down Imaging 455 kHz (75°)=max depth 122 m · 15.3 m wide on the bottom|Down Imaging MEGA Imaging+ (75°)=max depth 61 m · 15.3 m wide on the bottom|Down Imaging 800 kHz (45°)=max depth 38 m · 8.3 m wide on the bottom|2D CHIRP Wide 140–200 kHz (42°)=7.7 m wide on the bottom|2D CHIRP Narrow 180–240 kHz (25°)=4.4 m wide on the bottom|MEGA Live 2 Down, fan along keel (20°)=range 30 m · 3.5 m wide on the bottom",
+        "r:Side Imaging 455 kHz (XM 9 HW)=range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side|Side Imaging 800 kHz (XM 9 HW)=range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side|Side Imaging MEGA Imaging+ (XM 9 HW)=range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side|Landscape=range 30 m · 49.0 m wide on the bottom, side to side|MEGA Live 2 Forward=range 30 m · 9.6 m wide on the bottom, side to side|MEGA Live 2 Down, fan across (120°)=range 30 m · 34.6 m wide on the bottom|Down Imaging 455 kHz (XM 9 HW) (75°)=max depth 122 m · 15.3 m wide on the bottom|Down Imaging MEGA Imaging+ (XM 9 HW) (75°)=max depth 61 m · 15.3 m wide on the bottom|Down Imaging 800 kHz (XM 9 HW) (45°)=max depth 38 m · 8.3 m wide on the bottom|2D CHIRP Wide 140–200 kHz (XM 9 HW) (42°)=7.7 m wide on the bottom|2D CHIRP Narrow 180–240 kHz (XM 9 HW) (25°)=4.4 m wide on the bottom|MEGA Live 2 Down, fan along keel (20°)=range 30 m · 3.5 m wide on the bottom",
       ],
     ],
     [
@@ -2113,7 +2635,7 @@ describe("the view from behind (drawBehind, lines 1036 to 1083)", () => {
     ],
     ["sonars not equipped", null, ["h:c4505951:2665 {viewBox=0 0 340 96}", "r:7:f6e756fb"]],
     ["only live sonar equipped", null, ["h:d90b4791:2139 {viewBox=0 0 340 96}", "r:5:0fe7d984"]],
-    // Drawn before the footprints, which throw at 305 m: the page has written this when it stops.
+    // The page used to stop at the footprints here (they threw), after writing this.
     [
       "depth 305 m, the 2D cones' own limit",
       null,
@@ -2143,7 +2665,7 @@ describe("the view from behind (drawBehind, lines 1036 to 1083)", () => {
     [
       "depth equal to a down fan's limit, 46",
       null,
-      ["h:86138ef6:6686 {viewBox=0 0 340 122}", "r:11:7bd14994"],
+      ["h:be54e520:6900 {viewBox=0 0 340 122}", "r:11:9fbf7676"],
     ],
   ];
 
@@ -2251,11 +2773,19 @@ describe("the rays of a beam seen from the side (beamRays, lines 1161 to 1177)",
         "side0: 83914027 68/60",
         "side1: 83914027 68/60",
         "side2: 83914027 68/60",
+        "side3: 83914027 68/60",
+        "side4: 29ac84d1 68/68",
+        "side5: 83914027 68/60",
         "cone0: 27dce1c9 37/37",
         "cone1: 00b25914 37/37",
+        "cone2: 27dce1c9 37/37",
+        "cone3: 00b25914 37/37",
         "down0: 8570565c 34/34",
         "down1: 0b58642c 34/34",
         "down2: 8570565c 34/34",
+        "down3: 8570565c 34/34",
+        "down4: 0b58642c 34/34",
+        "down5: 8570565c 34/34",
         "live: e102c514 34/34",
         "livel: 871ec3bc 34/34",
       ],
@@ -2415,7 +2945,7 @@ describe("the side view (drawSide, lines 1178 to 1221)", () => {
       null,
       [
         "h:852ac21d:4311 x:← stern|bow →|10.0 m deep {viewBox=0 0 340 95}",
-        "r:Side Imaging 455 kHz=range 40 m · up to 1.4 m front to back on the bottom|Side Imaging 800 kHz=range 40 m · up to 1.4 m front to back on the bottom|Side Imaging MEGA Imaging+=range 40 m · up to 1.4 m front to back on the bottom|Landscape=range 30 m · 19.6 m front to back on the bottom, from 8.7 m ahead to 28.3 m ahead|MEGA Live 2 Forward=range 30 m · 31.0 m front to back on the bottom, from 2.7 m behind to 28.3 m ahead|MEGA Live 2 Down, fan along keel=range 30 m · up to 34.6 m front to back on the bottom|2D CHIRP Wide 140–200 kHz=up to 7.7 m front to back on the bottom|2D CHIRP Narrow 180–240 kHz=up to 4.4 m front to back on the bottom|MEGA Live 2 Down, fan across=range 30 m · up to 7.1 m front to back on the bottom|Down Imaging 455 kHz=max depth 122 m · up to 0.66 m front to back on the bottom|Down Imaging 800 kHz=max depth 38 m · up to 0.57 m front to back on the bottom|Down Imaging MEGA Imaging+=max depth 61 m · up to 0.66 m front to back on the bottom",
+        "r:Side Imaging 455 kHz (XM 9 HW)=range 40 m · up to 1.4 m front to back on the bottom|Side Imaging 800 kHz (XM 9 HW)=range 40 m · up to 1.4 m front to back on the bottom|Side Imaging MEGA Imaging+ (XM 9 HW)=range 40 m · up to 1.4 m front to back on the bottom|Landscape=range 30 m · 19.6 m front to back on the bottom, from 8.7 m ahead to 28.3 m ahead|MEGA Live 2 Forward=range 30 m · 31.0 m front to back on the bottom, from 2.7 m behind to 28.3 m ahead|MEGA Live 2 Down, fan along keel=range 30 m · up to 34.6 m front to back on the bottom|2D CHIRP Wide 140–200 kHz (XM 9 HW)=up to 7.7 m front to back on the bottom|2D CHIRP Narrow 180–240 kHz (XM 9 HW)=up to 4.4 m front to back on the bottom|MEGA Live 2 Down, fan across=range 30 m · up to 7.1 m front to back on the bottom|Down Imaging 455 kHz (XM 9 HW)=max depth 122 m · up to 0.66 m front to back on the bottom|Down Imaging 800 kHz (XM 9 HW)=max depth 38 m · up to 0.57 m front to back on the bottom|Down Imaging MEGA Imaging+ (XM 9 HW)=max depth 61 m · up to 0.66 m front to back on the bottom",
       ],
     ],
     [
@@ -2431,7 +2961,7 @@ describe("the side view (drawSide, lines 1178 to 1221)", () => {
     ],
     ["sonars not equipped", null, ["h:37daf81d:2690 {viewBox=0 0 340 95}", "r:7:e71a9b7a"]],
     ["only live sonar equipped", null, ["h:80b0c961:2168 {viewBox=0 0 340 95}", "r:5:0ca45182"]],
-    // Alone, the side view has no error at 305 m: it is the footprints that throw, and the page stops there.
+    // The side view has no error at 305 m; the footprints threw there, and the page stopped before it.
     [
       "depth 305 m, the 2D cones' own limit",
       null,
@@ -2461,7 +2991,7 @@ describe("the side view (drawSide, lines 1178 to 1221)", () => {
     [
       "depth equal to a down fan's limit, 46",
       null,
-      ["h:62c7004b:3367 {viewBox=0 0 340 262}", "r:11:c65060a0"],
+      ["h:62c7004b:3367 {viewBox=0 0 340 262}", "r:11:31da29e6"],
     ],
   ];
 
@@ -2572,7 +3102,7 @@ describe("the 3D scene and its drawing (build3D, lines 1226 to 1286, and render3
     ["live fan 179.99999995, just a ring", "10/44/1345/96 7690534d", "11821:61031515"],
     ["live fan 20 degrees, slice 5", "10/44/1338/96 d315740b", "11764:d1a0b78b"],
     ["live mounts at the edges", "10/44/1198/94 00e00f6f", "10626:1f5c0ad2"],
-    ["live mounts steep", "10/44/1345/96 d77577a3", "11821:83fc628f"],
+    ["live mounts steep", "10/44/1291/97 876ef40e", "11398:b02d6c5c"],
     ["live slice 89.9 degrees", "10/44/1345/96 f43951d9", "11821:02a95007"],
     ["side fans aimed at the center line", "10/44/1345/96 4f6246f5", "11821:fdcd8731"],
     ["side upper edge 0", "10/44/1345/96 b4501377", "11821:40318680"],
@@ -2587,7 +3117,7 @@ describe("the 3D scene and its drawing (build3D, lines 1226 to 1286, and render3
     ["depth the next number over 305", "305.00000000000006/202/72/72 3d46a58c", "1548:9dfec70a"],
     ["depth the next number under 305", "304.99999999999994/202/140/74 e6dd1910", "2110:5a583b89"],
     ["a depth under the cones' limit, 304", "304/201/140/74 66944cc4", "2110:73ea564d"],
-    ["depth equal to a down fan's limit, 46", "46/100/664/88 b57d5f70", "6300:d410942c"],
+    ["depth equal to a down fan's limit, 46", "46/100/728/90 c4b5a55e", "6830:5fbbf564"],
   ];
 
   it.each(cases)("%s", (name, scene, log) => {
@@ -2611,6 +3141,14 @@ describe("the 3D scene and its drawing (build3D, lines 1226 to 1286, and render3
     ["start", "zoomed in to the limit", { zoom: 6 }, "10889:468d2318"],
     ["start", "zoomed out to the limit", { zoom: 0.3 }, "10888:bf352b10"],
     ["start", "turned and tilted past a limit", { yaw: 1.3, pitch: -0.2 }, "10888:6c163ad9"],
+    // added after the module was written: one wheel step out (1 / 1.25) and a tilt of 0.02, which show
+    // `zoom * Math.min(W, Hc)` and `z * sp` of `paintScene` (lines 1254 and 1261) written in another order
+    [
+      "start",
+      "zoomed out one step, tilted to 0.02",
+      { yaw: 0, pitch: 0.02, zoom: 0.8 },
+      "10889:cefabf36",
+    ],
     ["sv-SE", "the page's start", {}, "11821:f6a124f7"],
     ["sv-SE", "from behind", { yaw: 0, pitch: 0 }, "11821:97be0e32"],
     ["sv-SE", "from above", { yaw: 0, pitch: Math.PI / 2 }, "11821:e612c32a"],
@@ -2805,72 +3343,77 @@ describe("the 3D scene and its drawing (build3D, lines 1226 to 1286, and render3
     },
   );
 
-  it("draws nothing before a scene is built, and leaves the canvas as it was", () => {
+  it("clears the canvas when there is no scene: before one is built, and while a setting stops the section", () => {
     const input = inputOf(caseNamed("start"));
     const { surface, log } = recordingSurface(B3D.width, B3D.height);
     paintScene(surface, null, input);
-    expect(log).toEqual([]);
+    expect(log).toEqual([["clearRect", 0, 0, B3D.width, B3D.height]]);
   });
 });
 
 describe("the section as one (renderCmp, lines 1349 to 1354)", () => {
-  /** The six elements of the pictures and the results; the seventh is the message. */
+  /** The six elements of the pictures and the results, which a message empties; the seventh is the message. */
   const PICTURES = ["allb-res", "fp-res", "fp-svg", "side-res", "side-svg", "ssb-all"];
   const HB = { first: "hb_xm9hw", second: "hb_xm14hw", live: "ml2" } as const;
 
   // what is tested, what differs from the start, the message as the page shows it, the elements written besides it
   const cases: [string, Omit<Case, "name">, string, string[]][] = [
     ["nothing wrong", {}, " [hidden]", PICTURES],
-    ["depth 0", { over: { dep: "0" } }, "Fix the depth in Settings. [shown]", []],
-    ["depth blank", { over: { dep: "" } }, "Fix the depth in Settings. [shown]", []],
+    ["depth 0", { over: { dep: "0" } }, "Fix the depth in Settings. [shown]", PICTURES],
+    ["depth blank", { over: { dep: "" } }, "Fix the depth in Settings. [shown]", PICTURES],
     [
       "depth and side angles",
       { over: { dep: "0", side0: "200" } },
       "Fix the depth in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "depth, with no sonar equipped",
       { over: { dep: "0", "eq-ss": false, "eq-ds": false, "eq-2d": false, "eq-at": false } },
       "Fix the depth in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "side angle over its limit",
       { over: { side0: "200" } },
       "Fix the SideScan settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
-    ["side range 0", { over: { ssr: "0" } }, "Fix the SideScan settings in Settings. [shown]", []],
+    [
+      "side range 0",
+      { over: { ssr: "0" } },
+      "Fix the SideScan settings in Settings. [shown]",
+      PICTURES,
+    ],
     [
       "side range and 2D angle",
       { over: { ssr: "0", cone0: "130" } },
       "Fix the SideScan settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "side edge negative",
       { over: { sso: "-1" } },
       "Fix the SideScan settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "side edge and fan past straight down",
       { over: { sso: "80" } },
       "Fix the SideScan settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "side thickness over its limit",
       { over: { sst: "100" } },
       "Fix the SideScan settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "side wrong, SideScan not equipped, 2D angle wrong",
       { over: { side0: "200", cone0: "130", "eq-ss": false } },
       "Fix the 2D angles in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "side wrong, SideScan not equipped",
@@ -2882,7 +3425,7 @@ describe("the section as one (renderCmp, lines 1349 to 1354)", () => {
       "2D angle over its limit",
       { over: { cone0: "130" } },
       "Fix the 2D angles in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "2D angle wrong, 2D not equipped",
@@ -2894,19 +3437,19 @@ describe("the section as one (renderCmp, lines 1349 to 1354)", () => {
       "2D angle and down angle",
       { over: { cone0: "130", down0: "160" } },
       "Fix the 2D angles in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "down angle over its limit",
       { over: { down0: "160" } },
       "Fix the DownScan angles in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "down thickness over its limit",
       { over: { dst: "100" } },
       "Fix the DownScan angles in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "down angle wrong, down imaging not equipped",
@@ -2918,55 +3461,55 @@ describe("the section as one (renderCmp, lines 1349 to 1354)", () => {
       "down angle and live width",
       { over: { down0: "160", atw: "0" } },
       "Fix the DownScan angles in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "live width 0",
       { over: { atw: "0" } },
       "Fix the ActiveTarget 2 settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "live width over its limit",
       { over: { atw: "200" } },
       "Fix the ActiveTarget 2 settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "live thickness over its limit",
       { over: { att: "100" } },
       "Fix the ActiveTarget 2 settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "live range -1",
       { over: { atr: "-1" } },
       "Fix the ActiveTarget 2 settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "live range 0",
       { over: { atr: "0" } },
       "Fix the ActiveTarget 2 settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "live side mount 95",
       { over: { atsb: "95" } },
       "Fix the ActiveTarget 2 settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "live side mount negative",
       { over: { atsb: "-1" } },
       "Fix the ActiveTarget 2 settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "live forward mount over its limit",
       { over: { atfa: "91" } },
       "Fix the ActiveTarget 2 settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "live wrong, live not equipped",
@@ -2985,25 +3528,25 @@ describe("the section as one (renderCmp, lines 1349 to 1354)", () => {
       "Humminbird, side angle",
       { ...HB, over: { side0: "200" } },
       "Fix the Side Imaging settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "Humminbird, down angle",
       { ...HB, over: { down0: "160" } },
       "Fix the Down Imaging angles in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "Humminbird, live width",
       { ...HB, over: { atw: "0" } },
       "Fix the MEGA Live 2 settings in Settings. [shown]",
-      [],
+      PICTURES,
     ],
     [
       "sv-SE, depth",
       { locale: "sv-SE", over: { dep: "0" } },
       "Fix the depth in Settings. [shown]",
-      [],
+      PICTURES,
     ],
   ];
 
@@ -3041,10 +3584,14 @@ describe("the section as one (renderCmp, lines 1349 to 1354)", () => {
     });
   });
 
-  it("throws where the footprints throw, at a depth equal to a cone's limit, and the earlier lines throw there too", () => {
-    expect(() => compareView(inputOf(caseNamed("depth 305 m, the 2D cones' own limit")))).toThrow(
-      new TypeError("Cannot read properties of undefined (reading 'map')"),
-    );
+  it("writes all the views at a depth equal to a cone's limit, where the earlier lines threw", () => {
+    const input = inputOf(caseNamed("depth 305 m, the 2D cones' own limit"));
+    expect(compareView(input)).toEqual({
+      "cmp-serr": { text: "", hidden: true },
+      ...behindView(input),
+      ...footprintView(input),
+      ...sideView(input),
+    });
   });
 
   it("stops at the depth before any other check, and a speed or a target depth stops nothing", () => {
@@ -3179,7 +3726,28 @@ function scenarioAt(name: string, scheme: string): RecordedScenario {
     .map((section) => `${name}/${scheme}/${section}.json`)
     .find((path) => existsSync(`${RECORDED}/${path}`));
   if (own === undefined) throw new Error(`${name}: no file of its own to read the scenario from`);
-  return read<RecordedFile>(own).scenario;
+  return plainFields(read<RecordedFile>(own).scenario);
+}
+
+/**
+ * The texts that the earlier page read as numbers and this page does not
+ * (decision of 2026-12-02: a field takes plain decimals only), with the plain
+ * decimal of the same number. The recording `dep-exponent` typed two of them,
+ * the depth `1e1` and the speed `0x2`. A check against the recording reads them
+ * as the plain decimals, which is the page the recording shows; what the page
+ * does with the typed texts is pinned in the rows of `settings.test.ts`.
+ */
+const PLAIN_OF_RECORDED: Readonly<Record<string, string>> = { "1e1": "10", "0x2": "2" };
+
+/** A recorded scenario with the texts of `PLAIN_OF_RECORDED` written as their plain decimals. */
+function plainFields<T extends { fields: Record<string, string | boolean> }>(scenario: T): T {
+  const fields = Object.fromEntries(
+    Object.entries(scenario.fields).map(([id, value]) => [
+      id,
+      typeof value === "string" ? (PLAIN_OF_RECORDED[value] ?? value) : value,
+    ]),
+  );
+  return { ...scenario, fields };
 }
 
 /**
@@ -3227,9 +3795,132 @@ const isRendered = (scenario: RecordedScenario): boolean =>
 
 /** What a recording gives the views. */
 const inputOfRecording = (scenario: RecordedScenario) => ({
-  ...inputFromFields(scenario.fields, scenario.ui.behind, scenario.locale, scenario.theme),
+  ...inputFromFields(scenario.fields, scenario.ui.behind, scenario.locale, scenario.theme, true),
   scene3d: scenario.scene3d,
 });
+
+/**
+ * The recordings of the earlier page in which the live mount plus half the live
+ * thickness is over 90 degrees (decision of 2026-12-02: the outline and the text
+ * show the real footprint, with no negative number). The earlier page drew a
+ * ring whose inner radius was negative, so that its outline crossed itself, and
+ * wrote that radius; the page now draws the sector ahead and the sector behind,
+ * each from straight below, and says so. Only the footprints differ: the other
+ * views read the same rays and points as before. Per scenario: the rows of the
+ * footprints' text, the earlier one and what stands now; the digest and length
+ * of the footprints' picture; and, per scheme, the digest and number of entries
+ * of the 3D view's log. Every other recording is compared as it was recorded.
+ */
+const NOW_PAST_DOWN: Readonly<
+  Record<
+    string,
+    {
+      rows: readonly (readonly [string, string])[];
+      svg: string;
+      scene: Readonly<Record<string, string>>;
+    }
+  >
+> = {
+  "atsb-edge": {
+    rows: [
+      [
+        "a band of bottom across 135°, -1.6 to 1.6 m out (horizontally)",
+        "a band of bottom across 135°, 0.00 to 1.6 m out ahead and 0.00 to 1.6 m out behind (horizontally)",
+      ],
+      [
+        "a band of bottom across 270°, -1.6 to 1.6 m out (horizontally)",
+        "a band of bottom across 270°, 0.00 to 1.6 m out ahead and 0.00 to 1.6 m out behind (horizontally)",
+      ],
+    ],
+    svg: "5541621c:12786",
+    scene: { light: "10473:73450c7b", dark: "10473:ff9ba37e" },
+  },
+};
+
+/**
+ * The recordings in which a range in a tag, or the row of a circle, is not the
+ * text the page writes now (decision of 2026-12-02: a text states what its
+ * figure shows). The earlier page wrote a range to whole metres and the page
+ * writes it as it is, and it wrote a circle that the picture does not draw as
+ * a circle. Per scenario: the elements that hold the text, and each earlier
+ * text with what stands now. The test requires that each element held every
+ * earlier text, and that it holds nothing else that differs.
+ */
+const NOW_AS_IS: Readonly<
+  Record<string, { elements: readonly string[]; texts: readonly (readonly [string, string])[] }>
+> = {
+  // the range of Settings of 0.5 m, written "1 m"
+  "ssr-small": {
+    elements: ["fp-res", "allb-res", "side-res"],
+    texts: [["range 1 m · ", "range 0.50 m · "]],
+  },
+  // the live range of 0.5 m, written "1 m"
+  "atr-small": {
+    elements: ["fp-res", "allb-res", "side-res"],
+    texts: [["range 1 m · ", "range 0.50 m · "]],
+  },
+  // the range of Settings of 45,5 m, written "46 m"
+  "locale-sv-se": {
+    elements: ["fp-res", "allb-res", "side-res"],
+    texts: [["range 46 m · ", "range 45,5 m · "]],
+  },
+  // a depth of 0.01 m: the 2D cones' circles are 9 and 3 millimetres across, and the picture draws neither
+  // a cone of 0.1 degrees: its circle is 2 centimetres across
+  "cone-edges": {
+    elements: ["fp-res"],
+    texts: [
+      [
+        "max depth 305 m · 0.02 m circle",
+        "max depth 305 m · 0.02 m circle (too small to draw at this scale)",
+      ],
+    ],
+  },
+  "dep-small": {
+    elements: ["fp-res"],
+    texts: [
+      [
+        "max depth 305 m · 0.01 m circle",
+        "max depth 305 m · 0.01 m circle (too small to draw at this scale)",
+      ],
+      [
+        "max depth 305 m · 0.00 m circle",
+        "max depth 305 m · a point straight below the transducer (not drawn)",
+      ],
+    ],
+  },
+};
+
+/**
+ * What the earlier page wrote in an element of a recording, as the page writes it now: the texts of
+ * `NOW_AS_IS` of the scenario put in, where the scenario has them for the element.
+ */
+function earlierAsNow(
+  name: string,
+  key: string,
+  was: RecordedPatch | undefined,
+): RecordedPatch | undefined {
+  const now = NOW_AS_IS[name];
+  if (was === undefined || now === undefined || !now.elements.includes(key)) return was;
+  const swap = (text: string | undefined): string | undefined =>
+    now.texts.reduce((t, [before, after]) => {
+      expect(t).toContain(before);
+      return t?.replaceAll(before, after);
+    }, text);
+  return { ...was, html: swap(was.html), text: swap(was.text) };
+}
+
+/** What the earlier page wrote for the footprints in a recording, with the rows of `NOW_PAST_DOWN` where the scenario has them. */
+function footprintsNow(name: string, was: Record<string, RecordedPatch | undefined>) {
+  const now = NOW_PAST_DOWN[name];
+  if (now === undefined) return was;
+  const swap = (text: string | undefined): string | undefined =>
+    now.rows.reduce((t, [before, after]) => t?.replaceAll(before, after), text);
+  const res = was["fp-res"];
+  return { ...was, "fp-res": { ...res, html: swap(res?.html), text: swap(res?.text) } };
+}
+
+/** The digest and length of a picture's html. */
+const pictureSum = (html: string | undefined): string => `${fnv1a(html ?? "")}:${html?.length}`;
 
 describe("against the recorded page: the footprints", () => {
   it("reads every scenario, in light and dark, two of them in sv-SE", () => {
@@ -3251,7 +3942,7 @@ describe("against the recorded page: the footprints", () => {
     const scenario = scenarioAt(name, scheme);
     const was = {
       "fp-svg": recorded(at, "fp-svg"),
-      "fp-res": recorded(at, "fp-res"),
+      "fp-res": earlierAsNow(name, "fp-res", recorded(at, "fp-res")),
     };
 
     if (was["fp-svg"] === undefined) {
@@ -3266,10 +3957,16 @@ describe("against the recorded page: the footprints", () => {
       expect(scenario.name).toBe(name);
       const view = footprintView(inputOfRecording(scenario));
       expect(Object.keys(view).sort()).toEqual(["fp-res", "fp-svg"]);
-      expect({
+      const now = NOW_PAST_DOWN[name];
+      const left = {
         "fp-svg": asRecorded(view["fp-svg"] ?? {}),
         "fp-res": asRecorded(view["fp-res"] ?? {}),
-      }).toEqual(was);
+      };
+      if (now === undefined) expect(left).toEqual(was);
+      else {
+        expect(pictureSum(left["fp-svg"].html)).toBe(now.svg);
+        expect(left["fp-res"]).toEqual(footprintsNow(name, was)["fp-res"]);
+      }
     });
   });
 });
@@ -3286,7 +3983,7 @@ describe("against the recorded page: the view from behind", () => {
     const scenario = scenarioAt(name, scheme);
     const was = {
       "ssb-all": recorded(at, "ssb-all"),
-      "allb-res": recorded(at, "allb-res"),
+      "allb-res": earlierAsNow(name, "allb-res", recorded(at, "allb-res")),
     };
 
     if (was["ssb-all"] === undefined) {
@@ -3321,7 +4018,7 @@ describe("against the recorded page: the side view", () => {
     const scenario = scenarioAt(name, scheme);
     const was = {
       "side-svg": recorded(at, "side-svg"),
-      "side-res": recorded(at, "side-res"),
+      "side-res": earlierAsNow(name, "side-res", recorded(at, "side-res")),
     };
 
     if (was["side-svg"] === undefined) {
@@ -3384,10 +4081,14 @@ describe("against the recorded page: the 3D view", () => {
       paintScene(surface, buildScene(input, fanTriangles), input);
       expect([canvas.width, canvas.height]).toEqual([B3D.width, B3D.height]);
       expect(canvas.passes.length).toBeGreaterThan(0);
+      const now = NOW_PAST_DOWN[name];
       for (const pass of canvas.passes) {
         if (pass.repeats !== undefined) {
           // A pass that equals an earlier one, which is drawn above.
           expect(canvas.passes[pass.repeats]?.repeats).toBeUndefined();
+        } else if (now !== undefined) {
+          // The footprints of the live sonar's flat and wide modes are drawn as the decision of 2026-12-02 says.
+          expect(`${log.length}:${fnv1a(JSON.stringify(log))}`).toBe(now.scene[scheme]);
         } else if (pass.log !== undefined) expect(log).toEqual(pass.log);
         else {
           expect(pass.entries).toBe(log.length);
@@ -3442,11 +4143,1089 @@ describe("against the recorded page: the message and the section as one", () => 
       );
       const was = Object.fromEntries(
         KEYS.flatMap((key) => {
-          const patch = recorded(at, key);
+          const patch = earlierAsNow(name, key, recorded(at, key));
           return patch ? [[key, patch]] : [];
         }),
       );
-      expect(left).toEqual(was);
+      // A message that shows now also empties the three views, which the earlier page left standing.
+      const blanked = Object.fromEntries(
+        KEYS.filter((key) => key !== "cmp-serr").map((key) => [
+          key,
+          asRecorded(
+            key === "ssb-all" || key === "side-svg"
+              ? { html: "", attrs: { viewBox: "0 0 340 200" } }
+              : { html: "" },
+          ),
+        ]),
+      );
+      const now = NOW_PAST_DOWN[name];
+      const asBefore = now === undefined ? was : footprintsNow(name, was);
+      if (now !== undefined) {
+        expect(pictureSum(left["fp-svg"]?.html)).toBe(now.svg);
+        left["fp-svg"] = was["fp-svg"] ?? {};
+      }
+      const expected = was["cmp-serr"]?.hidden === false ? { ...asBefore, ...blanked } : asBefore;
+      expect(left).toEqual(expected);
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A slice that passes straight down (decision of 2026-12-02)
+// ---------------------------------------------------------------------------
+
+describe("a live sonar slice that passes straight down: the real footprint", () => {
+  /** The flat and the wide beam of a case, with the geometry, the text and the polygons of each. */
+  function modes(over: RawFields, locale = "en-US", system: "metric" | "imperial" = "metric") {
+    const input = { ...inputOf({ name: "past", over, behind: ALL, locale }) };
+    const fmt = createFormatter(locale, system);
+    const list = beamList(input.settings, input.names);
+    return (["lives", "livew"] as const).map((id) => {
+      const b = list.find((x) => x.id === id);
+      if (b === undefined) throw new Error(`no beam ${id}`);
+      const g = atGeo(b, input.settings);
+      return { g, text: atFootTxt(fmt, b, input.settings, g) };
+    });
+  }
+  const texts = (over: RawFields, locale?: string, system?: "metric" | "imperial"): string[] =>
+    modes(over, locale, system).map((m) => m.text);
+
+  const band = (across: string, ahead: string, behind: string, unit = "m"): string =>
+    `range 30 m · a band of bottom across ${across}°, 0.00 to ${ahead} ${unit} out ahead and 0.00 to ${behind} ${unit} out behind (horizontally)`;
+
+  // the examples of the entries, at a depth of 10 m and a range of 30 m
+  const examples: [string, string, string, string][] = [
+    ["85", "40", "4.7", "2.7"],
+    ["89.9", "89.9", "10.0", "9.9"],
+    ["89.5", "20", "1.9", "1.7"],
+    ["80", "30", "4.7", "0.87"],
+  ];
+
+  it.each(examples)(
+    "a mount of %s° and a slice of %s°: the flat and the wide mode write the band ahead and the band behind",
+    (sb, t, ahead, behind) => {
+      expect(texts({ atsb: sb, att: t })).toEqual([
+        band("135", ahead, behind),
+        band("270", ahead, behind),
+      ]);
+    },
+  );
+
+  it("writes the page's comma in sv-SE and feet on the imperial page", () => {
+    expect(texts({ atsb: "85", att: "40" }, "sv-SE")).toEqual([
+      band("135", "4,7", "2,7").replace("0.00", "0,00").replace("0.00", "0,00"),
+      band("270", "4,7", "2,7").replace("0.00", "0,00").replace("0.00", "0,00"),
+    ]);
+    expect(texts({ atsb: "85", att: "40" }, "en-US", "imperial")).toEqual([
+      "range 98.4 ft · a band of bottom across 135°, 0.00 to 15.3 ft out ahead and 0.00 to 8.8 ft out behind (horizontally)",
+      "range 98.4 ft · a band of bottom across 270°, 0.00 to 15.3 ft out ahead and 0.00 to 8.8 ft out behind (horizontally)",
+    ]);
+  });
+
+  it("outlines the band ahead and the band behind as two sectors for the flat mode, and as one outline for the wide mode", () => {
+    const [flat, wide] = modes({ atsb: "85", att: "40" });
+    expect(flat?.g.foot).toHaveLength(2);
+    expect(wide?.g.foot).toHaveLength(1);
+    // each sector starts at the transducer; the greatest reach is 4.66 m ahead and 2.68 m behind
+    for (const poly of flat?.g.foot ?? []) expect(poly).toContainEqual([0, 0]);
+    const xs = (flat?.g.foot ?? []).flat().map((p) => p[0]);
+    expect(Math.max(...xs)).toBeCloseTo(4.663, 3);
+    expect(Math.min(...xs)).toBeCloseTo(-2.679, 3);
+    // the ring says so
+    expect(flat?.g.ring?.h1).toBe(0);
+    expect(flat?.g.ring?.h2).toBeCloseTo(4.663, 3);
+    expect(flat?.g.ring?.behind).toBeCloseTo(2.679, 3);
+  });
+
+  it("writes one reach for a whole circle: the wide mode of a 180° fan", () => {
+    expect(texts({ atsb: "85", att: "40", atw: "180" })).toEqual([
+      band("180", "4.7", "2.7"),
+      "range 30 m · bottom all around, 0.00 to 4.7 m out",
+    ]);
+    expect(texts({ atsb: "89.9", att: "89.9", atw: "180" })[1]).toBe(
+      "range 30 m · bottom all around, 0.00 to 10.0 m out",
+    );
+    const [, wide] = modes({ atsb: "85", att: "40", atw: "180" });
+    expect(wide?.g.foot).toHaveLength(1);
+    for (const p of wide?.g.foot?.[0] ?? []) expect(Math.hypot(p[0], p[1])).toBeCloseTo(4.663, 3);
+  });
+
+  describe("at the ends", () => {
+    it("keeps the earlier band when the mount and half the thickness add up to exactly 90°", () => {
+      for (const [sb, t] of [
+        ["70", "40"],
+        ["50", "80"],
+        ["60", "60"],
+        ["89.9", "0.2"],
+        ["89.5", "1"],
+        ["89.8", "0.4"],
+      ] as const) {
+        const [flat, wide] = texts({ atsb: sb, att: t });
+        expect(flat).toMatch(/a band of bottom across 135°, \S+ to \S+ m out \(horizontally\)$/);
+        expect(wide).toMatch(/a band of bottom across 270°, \S+ to \S+ m out \(horizontally\)$/);
+        expect(flat).not.toMatch(/behind|-\d/);
+      }
+    });
+
+    it("writes the band behind from 90.0001° on, however short", () => {
+      expect(texts({ atsb: "70", att: "40.0002" })[0]).toBe(band("135", "8.4", "0.00"));
+    });
+
+    it("writes the bands of a thin slice that just passes straight down, and keeps the band of the widest slice, which starts at horizontal", () => {
+      // 89.9° and 0.4°: from 89.7° to 90.1°
+      expect(texts({ atsb: "89.9", att: "0.4" })[0]).toBe(band("135", "0.05", "0.02"));
+      // the widest slice from a mount of 0° is from 0° to 45°: it does not pass straight down
+      expect(texts({ atsb: "0", att: "89.99" })[0]).toBe(
+        "range 30 m · a band of bottom across 135°, 10.0 to 28.3 m out (horizontally)",
+      );
+    });
+
+    it("writes the bands at a depth of 1 cm and of 11,000 m", () => {
+      expect(texts({ atsb: "85", att: "40", dep: "0.01" })[0]).toBe(band("135", "0.00", "0.00"));
+      expect(texts({ atsb: "85", att: "40", dep: "11000", atr: "12000" })[0]).toBe(
+        "range 12000 m · a band of bottom across 135°, 0.00 to 4795.8 m out ahead and 0.00 to 2947.4 m out behind (horizontally)",
+      );
+    });
+
+    it("cuts the bands at the range", () => {
+      // the bottom is 10 m down and the range 11 m: 4.58 m along the bottom
+      expect(texts({ atsb: "85", att: "40", atr: "11" })[0]).toBe(
+        "range 11 m · a band of bottom across 135°, 0.00 to 4.6 m out ahead and 0.00 to 2.7 m out behind (horizontally)",
+      );
+      expect(texts({ atsb: "85", att: "40", atr: "10.2" })[0]).toBe(
+        "range 10.2 m · a band of bottom across 135°, 0.00 to 2.0 m out ahead and 0.00 to 2.0 m out behind (horizontally)",
+      );
+    });
+  });
+
+  describe("errors", () => {
+    it("says it does not reach the bottom where the range is the depth or less", () => {
+      for (const atr of ["10", "9"]) {
+        expect(texts({ atsb: "85", att: "40", atr })).toEqual([
+          `range ${atr} m · doesn't reach the bottom`,
+          `range ${atr} m · doesn't reach the bottom`,
+        ]);
+        for (const m of modes({ atsb: "85", att: "40", atr })) expect(m.g.foot).toBeNull();
+      }
+    });
+
+    it("writes no band for a thickness that is not a number, and none behind it", () => {
+      const geo = atGeo(
+        { mode: "S", th: Number.NaN, ang: 135 },
+        { dep: 10, atr: 30, atfa: 45, atsb: 85 },
+      );
+      expect(geo.foot).toBeNull();
+      expect(geo.ring).toBeUndefined();
+    });
+  });
+
+  describe("the 3D view and the footprints picture", () => {
+    /** Whether a point is inside one of the triangles (x, y). */
+    const inTriangles = (tris: Scene3d["tris"], x: number, y: number): boolean =>
+      tris.some(({ p: [a, b, c] }) => {
+        const s1 = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+        const s2 = (c[0] - b[0]) * (y - b[1]) - (c[1] - b[1]) * (x - b[0]);
+        const s3 = (a[0] - c[0]) * (y - c[1]) - (a[1] - c[1]) * (x - c[0]);
+        return (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0);
+      });
+    const inPolygons = (
+      polys: readonly (readonly (readonly [number, number])[])[],
+      x: number,
+      y: number,
+    ) =>
+      polys.some((poly) => {
+        let on = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const [xi, yi] = poly[i] ?? [0, 0];
+          const [xj, yj] = poly[j] ?? [0, 0];
+          if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) on = !on;
+        }
+        return on;
+      });
+
+    it.each([
+      ["lives", "85", "40"],
+      ["livew", "85", "40"],
+      ["lives", "89.9", "89.9"],
+      ["livew", "89.9", "89.9"],
+      ["lives", "80", "30"],
+      ["livew", "80", "30"],
+    ])(
+      "fills the %s footprint of %s° and %s° as its outline says, but for the cells on the edge",
+      (id, sb, t) => {
+        const input = inputOf({ name: "past", over: { atsb: sb, att: t }, behind: only(id) });
+        const scene = buildScene(input);
+        const list = beamList(input.settings, input.names);
+        const b = list.find((x) => x.id === id);
+        const polygons = atGeo(b ?? ({} as never), input.settings).foot ?? [];
+        const foot = scene.tris.filter((tri) => tri.foot === true);
+        expect(foot.length).toBeGreaterThan(0);
+        const reach = Math.max(...polygons.flat().map((q) => Math.hypot(q[0], q[1])));
+        const n = 80;
+        let differ = 0;
+        for (let i = 0; i <= n; i++) {
+          for (let j = 0; j <= n; j++) {
+            const x = (i / n - 0.5) * 2.2 * reach;
+            const y = (j / n - 0.5) * 2.2 * reach;
+            if (inTriangles(foot, x, y) !== inPolygons(polygons, x, y)) differ++;
+          }
+        }
+        // cells that straddle an edge only
+        expect(differ / ((n + 1) * (n + 1))).toBeLessThan(0.01);
+        // one outline for each polygon
+        expect(scene.lines.filter((line) => line.w === 2)).toHaveLength(polygons.length);
+      },
+    );
+
+    it("writes the same text under the footprints picture and the picture reaches the same size", () => {
+      const input = inputOf({
+        name: "past",
+        over: { atsb: "85", att: "40" },
+        behind: only("lives", "livew"),
+      });
+      const view = footprintView(input);
+      expect(rows(view["fp-res"]?.html ?? "")?.list).toEqual([
+        `Scout=${band("135", "4.7", "2.7")}`,
+        `Scout Wide (two units)=${band("270", "4.7", "2.7")}`,
+      ]);
+      expect(view["fp-svg"]?.html).not.toMatch(/NaN|Infinity/);
+    });
+  });
+
+  it("writes no minus sign in the text of any mount and thickness Settings accept", () => {
+    for (let sb = 0; sb < 90; sb += 9.7) {
+      for (let t = 1; t < 90; t += 8.9) {
+        for (const text of texts({ atsb: String(sb), att: String(t) }))
+          expect(text).not.toMatch(/-\d/);
+      }
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Texts that state what the figure shows (decision of 2026-12-02)
+// ---------------------------------------------------------------------------
+
+describe("the range in a footprint's tag is written as it is (rtag)", () => {
+  const metric = createFormatter("en-US");
+  const imperial = createFormatter("en-US", "imperial");
+  const swedish = createFormatter("sv-SE");
+  const a = (atr: number, ssr = 40) => ({ ssr, atr });
+
+  it.each([
+    ["a whole range keeps no decimal", 30, "range 30 m · "],
+    ["a range of 30.5 m was written 31 m", 30.5, "range 30.5 m · "],
+    ["a range of 0.4 m was written 0 m", 0.4, "range 0.40 m · "],
+    ["a range of 1.25 m", 1.25, "range 1.3 m · "],
+    [
+      "a range that rounds to a whole number at the page's precision is whole",
+      29.96,
+      "range 30 m · ",
+    ],
+    ["a range that is 30.06 m", 30.06, "range 30.1 m · "],
+    ["the greatest range, 12,000 m", 12000, "range 12000 m · "],
+    ["a range of 0.004 m is not a whole 0", 0.004, "range 0.00 m · "],
+  ])("%s", (_what, atr, expected) => {
+    expect(rtag(metric, a(atr), { kind: "at" })).toBe(expected);
+  });
+
+  it("writes the page's comma in sv-SE", () => {
+    expect(rtag(swedish, a(30.5), { kind: "at" })).toBe("range 30,5 m · ");
+    expect(rtag(swedish, a(0.4), { kind: "at" })).toBe("range 0,40 m · ");
+    expect(rtag(swedish, a(30), { kind: "at" })).toBe("range 30 m · ");
+  });
+
+  it("writes the range in feet as it is: 30 m is 98.4 ft, not 98 ft, and 30.48 m is a whole 100 ft", () => {
+    expect(rtag(imperial, a(30), { kind: "at" })).toBe("range 98.4 ft · ");
+    expect(rtag(imperial, a(30.48), { kind: "at" })).toBe("range 100 ft · ");
+    expect(rtag(imperial, a(0.1), { kind: "at" })).toBe("range 0.33 ft · ");
+  });
+
+  it("writes a frequency's own range and a greatest depth as they are", () => {
+    expect(rtag(metric, a(30), { kf: 1, maxr: 39.4 })).toBe("range 39.4 m (frequency max) · ");
+    expect(rtag(metric, a(30), { kf: 1, maxr: 0.4 })).toBe("range 0.40 m (frequency max) · ");
+    expect(rtag(metric, a(30), { kf: 1, maxr: 39.99 })).toBe("range 40 m (frequency max) · ");
+    expect(rtag(metric, a(30), { kf: 1, maxr: 40 })).toBe("range 40 m · ");
+    expect(rtag(metric, a(30, 40.5), { kf: 1, maxr: 91 })).toBe("range 40.5 m · ");
+    expect(rtag(metric, a(30), { maxr: 305 })).toBe("max depth 305 m · ");
+    expect(rtag(metric, a(30), { maxr: 305.5 })).toBe("max depth 305.5 m · ");
+    expect(rtag(metric, a(30), { maxr: 0.4 })).toBe("max depth 0.40 m · ");
+    expect(rtag(metric, a(30), {})).toBe("");
+  });
+
+  it("writes a range that is no number as the page writes any number that is none", () => {
+    expect(rtag(metric, a(Number.NaN), { kind: "at" })).toBe(
+      `range ${metric.mNum(Number.NaN, 0)} · `,
+    );
+  });
+
+  it("is the tag of every row of the footprints, the view from behind and the side view", () => {
+    const input = inputOf({ name: "x", over: { atr: "30.5", ssr: "40.5" }, behind: ALL });
+    const told = (view: SectionView): string =>
+      Object.values(view)
+        .map((patch) => `${patch.html ?? ""}${patch.text ?? ""}`)
+        .join("\n");
+    for (const view of [footprintView(input), behindView(input), sideView(input)]) {
+      const text = told(view);
+      expect(text).toContain("range 30.5 m · ");
+      expect(text).toContain("range 40.5 m · ");
+      expect(text).not.toMatch(/range (31|41|40) m/);
+    }
+  });
+});
+
+describe("the footprint row of a circle with no radius says what is there", () => {
+  const CONES = only("cone0", "cone1");
+  const POINT = "a point straight below the transducer";
+  const NOT_DRAWN = " (not drawn)";
+  const circles = (view: SectionView): string[] =>
+    (rows(view["fp-res"]?.html ?? "")?.list ?? []).map((row) => row.replace(/^[^=]*=/, ""));
+  const circleTags = (view: SectionView): string[] =>
+    [
+      ...(view["fp-svg"]?.html ?? "").matchAll(/<circle cx="170" cy="170" r="([\d.]+)" fill="var/g),
+    ].map(([, r]) => String(r));
+  const lowrance = (dep: string) => inputOf({ name: "x", over: { dep }, behind: CONES });
+  const humminbird = (dep: string) =>
+    inputOf({ name: "x", first: "hb_xm9hw", live: "ml2", over: { dep }, behind: CONES });
+
+  it("says a point, not 0.00 m circle, at a depth equal to the cones' greatest depth", () => {
+    expect(circles(footprintView(lowrance("305")))).toEqual([
+      `max depth 305 m · ${POINT}${NOT_DRAWN}`,
+      `max depth 305 m · ${POINT}${NOT_DRAWN}`,
+    ]);
+  });
+
+  it("says the same for a cone with no greatest depth, at 10,000 m, where the tag is empty", () => {
+    expect(circles(footprintView(humminbird("10000"))).slice(0, 2)).toEqual([
+      `${POINT}${NOT_DRAWN}`,
+      `${POINT}${NOT_DRAWN}`,
+    ]);
+  });
+
+  it("says it for the depth the next number under 305, whose circle is not drawn either", () => {
+    const view = footprintView(lowrance("304.99999999999994"));
+    expect(circles(view)).toEqual([
+      `max depth 305 m · ${POINT}${NOT_DRAWN}`,
+      `max depth 305 m · ${POINT}${NOT_DRAWN}`,
+    ]);
+    expect(view["fp-svg"]?.html).toContain('r="0.0"');
+  });
+
+  it("keeps the circle where it is drawn", () => {
+    expect(circles(footprintView(lowrance("304.9")))).toEqual([
+      "max depth 305 m · 15.6 m circle",
+      "max depth 305 m · 15.6 m circle",
+    ]);
+  });
+
+  it("says a point, without saying it is not drawn, for a diameter written 0.00 that the picture draws as a dot", () => {
+    // a diameter of 3 mm: the picture draws a circle of half a pixel
+    const speck = footprintView(lowrance("304.999999996"));
+    expect(circles(speck)).toEqual([`max depth 305 m · ${POINT}`, `max depth 305 m · ${POINT}`]);
+    expect(speck["fp-svg"]?.html).toMatch(/r="0\.5"/);
+  });
+
+  it("says a circle is too small to draw where the scale of the picture leaves it under a tenth of a pixel", () => {
+    // the Forward beam's footprint, 30 m long, sets the scale of the picture at about 5 pixels to the metre; the cones' circles are 9.3 and 3.5 millimetres across
+    const input = inputOf({
+      name: "x",
+      over: { dep: "0.01" },
+      behind: only("cone0", "cone1", "livef"),
+    });
+    const view = footprintView(input);
+    expect(circles(view).slice(0, 2)).toEqual([
+      "max depth 305 m · 0.01 m circle (too small to draw at this scale)",
+      `max depth 305 m · ${POINT}${NOT_DRAWN}`,
+    ]);
+    expect(circleTags(view)).toEqual(["0.0", "0.0"]);
+  });
+
+  it("says it in sv-SE and in feet, and keeps the picture", () => {
+    const sv = inputOf({ name: "x", over: { dep: "305" }, behind: CONES, locale: "sv-SE" });
+    expect(circles(footprintView(sv))[0]).toBe(`max depth 305 m · ${POINT}${NOT_DRAWN}`);
+    expect(footprintView(sv)["fp-svg"]?.html).toContain(
+      '<circle cx="170" cy="170" r="0.0" fill="var(--s3)"',
+    );
+  });
+
+  it("does not say it for any circle that has a radius the picture draws, at any depth", () => {
+    for (const dep of ["0.4", "1", "10", "100", "300", "304"]) {
+      const view = footprintView(lowrance(dep));
+      for (const text of circles(view)) expect(text).toMatch(/ m circle$/);
+    }
+  });
+});
+
+describe("the dashes of the side fans", () => {
+  // The first side fan is drawn dotted, as the chip shows it; no text names a solid line.
+  const dashes = (first: string, second = ""): (string | undefined)[] => {
+    // The live sonar is one the page offers with the first transducer: Lowrance's AT2, Humminbird's ML2.
+    const live = first === "lowrance" ? "at2" : "ml2";
+    const input = inputOf({ name: "x", first, second, live, behind: ALL });
+    return beamList(input.settings, input.names)
+      .filter((b) => b.eq === "ss")
+      .map((b) => b.dash);
+  };
+
+  it("gives the first side fan the dotted line, the second the dashed one, and every other the dotted one", () => {
+    expect(dashes("lowrance")).toEqual([DASH_DOTTED, "6 4"]);
+    expect(dashes("hb_xm9hw")).toEqual([DASH_DOTTED, "6 4", DASH_DOTTED]);
+    expect(dashes("hb_xm9hw", "hb_xm14hw")).toEqual([
+      DASH_DOTTED,
+      "6 4",
+      DASH_DOTTED,
+      DASH_DOTTED,
+      DASH_DOTTED,
+      DASH_DOTTED,
+    ]);
+  });
+
+  it("has no side fan without a dash pattern: none is solid", () => {
+    for (const first of ["lowrance", "hb_xm9hw"]) {
+      for (const dash of dashes(first)) expect(lineStyle(dash)).not.toBe("solid");
+    }
+  });
+
+  it("draws the first side fan in the footprints with the dash its chip shows", () => {
+    const input = inputOf({ name: "x", behind: only("side0") });
+    const svg = footprintView(input)["fp-svg"]?.html ?? "";
+    expect(svg).toContain(`stroke-dasharray="${DASH_DOTTED}"`);
+    expect(lineStyle(dashes("lowrance")[0])).toBe("dotted");
+  });
+});
+
+describe("the views of the rows that a frequency two transducers share adds (side3 to side5, cone2, cone3, down3 to down5)", () => {
+  // The XM 9 HW with the XM 14 HW list the beams side0 to side5, cone0 to cone3 and down0 to down5: the ids
+  // after side2, cone1 and down2 are the second transducer's rows of the frequencies both have, and no
+  // other pair lists an id that this one does not. No view test ticked them: `BEAM_IDS` names the 13 older ones.
+  const PAIR = { first: "hb_xm9hw", second: "hb_xm14hw", live: "ml2" } as const;
+  /** The mount of the live sonar the "live mounts steep" case uses: 89.5° from the bow, a slice that points straight down. */
+  const STEEP = { atsb: "89.5", atfa: "0" };
+
+  /** One new beam and what its views give at a depth of 10 m, a side range of 40 m and the preset's own angles. */
+  interface NewRow {
+    readonly id: string;
+    /** The name of the beam in the footprints and the side view, and in the view from behind. */
+    readonly name: string;
+    readonly behindName: string;
+    /** What the three result lists say of it, after its name. */
+    readonly footprint: string;
+    readonly behind: string;
+    readonly side: string;
+    /** Its line: the custom property of its colour and its dash. */
+    readonly col: string;
+    readonly dash: string;
+    /** The outlines of its footprint on the bottom, and the sheets of the 3D view. */
+    readonly shapes: number;
+    readonly sheets: number;
+    /** Half the length of its footprint along the boat, and half its width across, in metres. */
+    readonly along: number;
+    readonly across: number;
+    /** The footprint's corners in the footprints picture when it is the only beam: least and greatest x, then y. */
+    readonly box: readonly [number, number, number, number];
+  }
+
+  // The figures are worked out from the angles and ranges of the presets, at H = 10 m, a side range of 40 m, an
+  // upper edge of 4°, a widest side fan of 86°, thicknesses of 2° (side) and 3° (down), with the geometry of
+  // the lines of the view, not read from them (the PR describes each sum):
+  //   side fan, share k of 86°: lower edge 90° at 4 + 86 - 86k degrees; it ends where the range meets the
+  //     bottom, sqrt(40² - 10²) = 38.73 m, or where its upper edge does, 10 / tan(upper edge);
+  //     length front to back 2 × hypot(x, 10) × tan(2° × k / 2) at the outer end x.
+  //   cone of angle a: circle of radius 10 × tan(a / 2).
+  //   down fan of angle a: half width 10 × tan(a / 2), length front to back 2 × 10 × tan(1.5°) at the middle
+  //     and 2 × hypot(10, half width) × tan(1.5°) at the ends.
+  const NEW: readonly NewRow[] = [
+    {
+      id: "side3",
+      name: "Side Imaging 455 kHz (XM 14 HW)",
+      behindName: "Side Imaging 455 kHz (XM 14 HW)",
+      footprint:
+        "range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side; up to 1.4 m long front to back",
+      behind:
+        "range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side",
+      side: "range 40 m · up to 1.4 m front to back on the bottom",
+      col: "var(--s1)",
+      dash: "2 3",
+      shapes: 2,
+      sheets: 2,
+      along: 0.6982025971287034,
+      across: 38.72983346207417,
+      box: [12.0, 328.0, 167.2, 172.8],
+    },
+    {
+      id: "side4",
+      name: "Side Imaging 800 kHz (XM 14 HW)",
+      behindName: "Side Imaging 800 kHz (XM 14 HW)",
+      footprint:
+        "range 40 m · 28.6 m wide strip of bottom: from under the boat out to 14.3 m each side; up to 0.39 m long front to back",
+      behind:
+        "range 40 m · 28.6 m wide strip of bottom: from under the boat out to 14.3 m each side",
+      side: "range 40 m · up to 0.39 m front to back on the bottom",
+      col: "var(--s1)",
+      dash: "2 3",
+      shapes: 2,
+      sheets: 2,
+      along: 0.19461142884203228,
+      across: 14.281480067421146,
+      box: [12.0, 328.0, 167.8, 172.2],
+    },
+    {
+      id: "side5",
+      name: "Side Imaging MEGA Imaging+ (XM 14 HW)",
+      behindName: "Side Imaging MEGA Imaging+ (XM 14 HW)",
+      footprint:
+        "range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side; up to 1.4 m long front to back",
+      behind:
+        "range 40 m · 77.5 m wide strip of bottom: from under the boat out to 38.7 m each side",
+      side: "range 40 m · up to 1.4 m front to back on the bottom",
+      col: "var(--s1)",
+      dash: "2 3",
+      shapes: 2,
+      sheets: 2,
+      along: 0.6982025971287034,
+      across: 38.72983346207417,
+      box: [12.0, 328.0, 167.2, 172.8],
+    },
+    {
+      id: "cone2",
+      name: "2D CHIRP Wide 140–200 kHz (XM 14 HW)",
+      behindName: "2D CHIRP Wide 140–200 kHz (XM 14 HW) (42°)",
+      footprint: "7.7 m circle",
+      behind: "7.7 m wide on the bottom",
+      side: "up to 7.7 m front to back on the bottom",
+      col: "var(--s6)",
+      dash: "",
+      shapes: 1,
+      sheets: 36,
+      along: 3.838640350354158,
+      across: 3.838640350354158,
+      box: [12.0, 328.0, 12.0, 328.0],
+    },
+    {
+      id: "cone3",
+      name: "2D CHIRP Narrow 180–240 kHz (XM 14 HW)",
+      behindName: "2D CHIRP Narrow 180–240 kHz (XM 14 HW) (25°)",
+      footprint: "4.4 m circle",
+      behind: "4.4 m wide on the bottom",
+      side: "up to 4.4 m front to back on the bottom",
+      col: "var(--s3)",
+      dash: "",
+      shapes: 1,
+      sheets: 36,
+      along: 2.2169466264293987,
+      across: 2.2169466264293987,
+      box: [12.0, 328.0, 12.0, 328.0],
+    },
+    {
+      id: "down3",
+      name: "Down Imaging 455 kHz (XM 14 HW)",
+      behindName: "Down Imaging 455 kHz (XM 14 HW) (75°)",
+      footprint: "max depth 122 m · 15.3 m wide × 0.52–0.66 m long",
+      behind: "max depth 122 m · 15.3 m wide on the bottom",
+      side: "max depth 122 m · up to 0.66 m front to back on the bottom",
+      col: "var(--s6)",
+      dash: "6 4",
+      shapes: 1,
+      sheets: 1,
+      along: 0.33006631773396505,
+      across: 7.673269879789604,
+      box: [12.0, 328.0, 163.2, 176.8],
+    },
+    {
+      id: "down4",
+      name: "Down Imaging 800 kHz (XM 14 HW)",
+      behindName: "Down Imaging 800 kHz (XM 14 HW) (45°)",
+      footprint: "max depth 38 m · 8.3 m wide × 0.52–0.57 m long",
+      behind: "max depth 38 m · 8.3 m wide on the bottom",
+      side: "max depth 38 m · up to 0.57 m front to back on the bottom",
+      col: "var(--s6)",
+      dash: "6 4",
+      shapes: 1,
+      sheets: 1,
+      along: 0.283434372639563,
+      across: 4.14213562373095,
+      box: [12.0, 328.0, 159.2, 180.8],
+    },
+    {
+      id: "down5",
+      name: "Down Imaging MEGA Imaging+ (XM 14 HW)",
+      behindName: "Down Imaging MEGA Imaging+ (XM 14 HW) (75°)",
+      footprint: "max depth 76 m · 15.3 m wide × 0.52–0.66 m long",
+      behind: "max depth 76 m · 15.3 m wide on the bottom",
+      side: "max depth 76 m · up to 0.66 m front to back on the bottom",
+      col: "var(--s6)",
+      dash: "6 4",
+      shapes: 1,
+      sheets: 1,
+      along: 0.33006631773396505,
+      across: 7.673269879789604,
+      box: [12.0, 328.0, 163.2, 176.8],
+    },
+  ];
+
+  /** The pair with the given beams ticked, and the live mount if one is given. */
+  const inputFor = (
+    name: string,
+    behind: Readonly<Record<string, boolean>>,
+    over: RawFields = {},
+  ) => inputOf({ name, ...PAIR, over, behind });
+
+  /** The beam alone, at the page's mount; or with a steep mount and all the 13 older beams ticked besides. */
+  const aloneInput = (id: string) => inputFor(`${id} alone`, only(id));
+  const steepInput = (id: string) => inputFor(`${id}, steep mount`, { ...ALL, [id]: true }, STEEP);
+  /** The same without the new beam, to tell what it adds. */
+  const withoutNew = () => inputFor("older beams, steep mount", ALL, STEEP);
+
+  /** The text after the name in a result list, when the list holds the name once. */
+  const rowText = (view: SectionView, key: string, name: string): string[] =>
+    (rows(view[key]?.html ?? "")?.list ?? [])
+      .filter((row) => row.startsWith(`${name}=`))
+      .map((row) => row.slice(name.length + 1));
+
+  /** The shapes of the footprints picture drawn in a beam's line: the corners of each in the picture's units. */
+  function shapesOf(svg: string, col: string, dash: string): [number, number][][] {
+    const found = [
+      ...svg.matchAll(
+        /<(?:polygon points="([^"]*)"|circle cx="170" cy="170" r="([\d.]+)") fill="([^"]*)" fill-opacity="0\.16" stroke="([^"]*)" stroke-width="2"(?: stroke-dasharray="([^"]*)")?\/>/g,
+      ),
+    ];
+    return found
+      .filter(([, , , fill, stroke, d]) => fill === col && stroke === col && (d ?? "") === dash)
+      .map(([, points, radius]) => {
+        if (points !== undefined) {
+          return points.split(" ").map((p): [number, number] => {
+            const [x, y] = p.split(",").map(Number);
+            return [x as number, y as number];
+          });
+        }
+        const r = Number(radius);
+        return [
+          [170 - r, 170 - r],
+          [170 + r, 170 + r],
+        ];
+      });
+  }
+
+  /** The least and greatest x, then y, of corners as the picture writes them. */
+  const boxOf = (shapes: [number, number][][]): number[] => {
+    const all = shapes.flat();
+    const xs = all.map((p) => p[0]);
+    const ys = all.map((p) => p[1]);
+    return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  };
+
+  /** The outlines of the footprints in a scene: width 2 and no dash. */
+  const footOutlines = (scene: Scene3d) => scene.lines.filter((l) => l.w === 2 && l.d === "");
+
+  /** What a painter log strokes in a colour: its width, its dash and how many times. */
+  function strokes(log: Entry[], colour: string): string[] {
+    const seen: string[] = [];
+    let style = "";
+    let width = 0;
+    let dash: unknown = [];
+    for (const entry of log) {
+      if (entry[0] === "=strokeStyle") style = String(entry[1]);
+      else if (entry[0] === "=lineWidth") width = Number(entry[1]);
+      else if (entry[0] === "setLineDash") dash = entry[1];
+      else if (entry[0] === "stroke" && style === colour)
+        seen.push(`${width}:${JSON.stringify(dash)}`);
+    }
+    return seen;
+  }
+  const dashArray = (dash: string): number[] => (dash ? dash.split(" ").map(Number) : []);
+  const noNumberOutOfRange = (log: Entry[]): boolean => !JSON.stringify(log).includes('{"$":');
+
+  it("lists exactly the new ids as the ones after the 13 older, for the pair and the other Humminbird pairs", () => {
+    const listed = (first: string, second: string): string[] => {
+      const live = first === "lowrance" ? "at2" : "ml2";
+      const input = inputOf({ name: "x", first, second, live, behind: ALL });
+      return beamList(input.settings, input.names)
+        .map((b) => b.id)
+        .filter((id) => !(BEAM_IDS as readonly string[]).includes(id));
+    };
+    expect(listed(PAIR.first, PAIR.second)).toEqual(NEW.map((n) => n.id));
+    expect(listed("hb_xm9hw", "hb_xm920")).toEqual(NEW.map((n) => n.id));
+    expect(listed("lowrance", "lowrance_nose")).toEqual(["side3", "cone2", "cone3", "down3"]);
+  });
+
+  describe.each(NEW)("$id, $name", (n) => {
+    it("alone: the section writes its row in the footprints, the view from behind and the side view, and no other", () => {
+      const view = compareView(aloneInput(n.id));
+      expect(Object.keys(view).sort()).toEqual([...KEYS].sort());
+      expect(view["cmp-serr"]?.hidden).toBe(true);
+      expect(rowText(view, "fp-res", n.name)).toEqual([n.footprint]);
+      expect(rowText(view, "allb-res", n.behindName)).toEqual([n.behind]);
+      expect(rowText(view, "side-res", n.name)).toEqual([n.side]);
+      for (const key of ["fp-res", "allb-res", "side-res"]) {
+        expect(rows(view[key]?.html ?? "")?.count).toBe(1);
+      }
+    });
+
+    it("alone: the footprints picture draws its shape in its colour and dash, as wide as the geometry says", () => {
+      const svg = footprintView(aloneInput(n.id))["fp-svg"]?.html ?? "";
+      const shapes = shapesOf(svg, n.col, n.dash);
+      expect(shapes).toHaveLength(n.shapes);
+      expect(boxOf(shapes)).toEqual([...n.box]);
+      expect(svg).not.toMatch(/NaN|Infinity/);
+    });
+
+    it("alone: the view from behind and the side view draw one outline for each of its sheets, in its line", () => {
+      const input = aloneInput(n.id);
+      const dash = n.dash ? ` stroke-dasharray="${n.dash}"` : "";
+      const style = `fill="${n.col}" fill-opacity="0.12" stroke="${n.col}" stroke-width="1.5"${dash}/>`;
+      const behind = behindView(input)["ssb-all"]?.html ?? "";
+      const side = sideView(input)["side-svg"]?.html ?? "";
+      // from behind a side fan is its two sides, the other beams one sector; from the side every beam is one outline
+      expect(behind.split(style).length - 1).toBe(n.id.startsWith("side") ? 2 : 1);
+      expect(side.split(style).length - 1).toBe(1);
+      expect(`${behind}${side}`).not.toMatch(/NaN|Infinity/);
+    });
+
+    it("alone: the 3D scene has its footprint as wide as the geometry says, and the painter strokes its sheets and footprint", () => {
+      const input = aloneInput(n.id);
+      const scene = buildScene(input);
+      const outlines = footOutlines(scene);
+      expect(outlines).toHaveLength(n.shapes);
+      const xs = outlines.flatMap((l) => l.p.map((q) => Math.abs(q[0])));
+      const ys = outlines.flatMap((l) => l.p.map((q) => Math.abs(q[1])));
+      expect(Math.max(...xs)).toBeCloseTo(n.along, 9);
+      expect(Math.max(...ys)).toBeCloseTo(n.across, 9);
+      expect(outlines.every((l) => l.c === LIGHT[n.col.slice(4, -1)])).toBe(true);
+      expect(scene.lines.filter((l) => l.w === 1.4)).toHaveLength(n.sheets);
+      expect(scene.tris.some((t) => t.foot)).toBe(true);
+      const log = drawn(input);
+      expect(noNumberOutOfRange(log)).toBe(true);
+      const mine = strokes(log, LIGHT[n.col.slice(4, -1)] ?? "");
+      expect(mine.filter((s) => s.startsWith("2:"))).toEqual(Array(n.shapes).fill("2:[]"));
+      expect(mine.filter((s) => s.startsWith("1.4:"))).toEqual(
+        Array(n.sheets).fill(`1.4:${JSON.stringify(dashArray(n.dash))}`),
+      );
+    });
+
+    it("with a steep mount and the 13 older beams: its rows are those of the beam alone, which the mount does not move", () => {
+      const view = compareView(steepInput(n.id));
+      expect(view["cmp-serr"]?.hidden).toBe(true);
+      expect(rowText(view, "fp-res", n.name)).toEqual([n.footprint]);
+      expect(rowText(view, "allb-res", n.behindName)).toEqual([n.behind]);
+      expect(rowText(view, "side-res", n.name)).toEqual([n.side]);
+      // the mount is in force: the footprint rows of the live sonar's forward mode (which reads the angle ahead) and
+      // of its flat mode (which reads the angle from the bow) differ from the ones at the page's mount
+      const atPage = compareView(inputFor("page mount", { ...ALL, [n.id]: true }));
+      for (const live of ["MEGA Live 2 Forward", "Landscape"]) {
+        expect(rowText(view, "fp-res", live)).toHaveLength(1);
+        expect(rowText(view, "fp-res", live)).not.toEqual(rowText(atPage, "fp-res", live));
+      }
+      expect(rowText(atPage, "fp-res", n.name)).toEqual([n.footprint]);
+    });
+
+    it("with a steep mount and the 13 older beams: the pictures and the 3D view gain its shape and nothing else of its kind is lost", () => {
+      const withIt = steepInput(n.id);
+      const without = withoutNew();
+      const shapeCount = (input: typeof withIt): number =>
+        shapesOf(footprintView(input)["fp-svg"]?.html ?? "", n.col, n.dash).length;
+      expect(shapeCount(withIt) - shapeCount(without)).toBe(n.shapes);
+      const [sceneWith, sceneWithout] = [buildScene(withIt), buildScene(without)];
+      expect(footOutlines(sceneWith).length - footOutlines(sceneWithout).length).toBe(n.shapes);
+      expect(sceneWith.lines.filter((l) => l.w === 1.4).length).toBe(
+        sceneWithout.lines.filter((l) => l.w === 1.4).length + n.sheets,
+      );
+      const [logWith, logWithout] = [drawn(withIt), drawn(without)];
+      expect(noNumberOutOfRange(logWith)).toBe(true);
+      expect(logWith.length).toBeGreaterThan(logWithout.length);
+      for (const view of [behindView(withIt), footprintView(withIt), sideView(withIt)]) {
+        for (const patch of Object.values(view)) expect(patch.html).not.toMatch(/NaN|Infinity/);
+      }
+    });
+  });
+});
+
+describe("the order of floating-point arithmetic, rows added for the survivors of a mutation run (batch 2)", () => {
+  // Each row is a page a visitor can set up (a transducer and a live sonar the page offers together,
+  // the numbers typed, a number written in full where a short one does not show it) that shows one
+  // change of the order of the operations of a formula in `beams.ts` that no row above shows. The
+  // inputs were found by looking for the places where a rounded number of the page changes with the
+  // typed value: line 571 (`xIn + ((xO - xIn) * k) / 30`, the product and the quotient taken the
+  // other way, the product spread over the difference, and `(xO - xIn) * k` as
+  // `(xO - xIn) / (1 / k)`), line 572 (`Math.hypot(x, d)` against the root of the sum of squares:
+  // the engine's `Math.hypot`, as Node's V8 gives it), line 661 (the picture's points, `p[0] * S`
+  // and `p[1] * S` as quotients by `1 / S`), line 858 (the side view's points, `pt * s` as
+  // `pt / (1 / s)`, once in each coordinate) and line 994 (the points of an outline, `p[1] * s` as
+  // `p[1] / (1 / s)`). The values are the real source's own; the rows pin its current numbers, not
+  // an independent oracle.
+  const rows: [string, Spec, string, string, string[]][] = [
+    [
+      "depth 39.99999999999999, side thickness 0.36322814048719915",
+      { over: { dep: "39.99999999999999", sst: "0.36322814048719915" } },
+      "39.99999999999999/44/728/90 6de84cd3",
+      "6830:2f459080",
+      [
+        "h:7a50db4e:6635",
+        "r:11:69df5097",
+        "h:71911bde:7467 {viewBox=0 0 340 200}",
+        "r:11:e77a9051",
+        "h:d7560b5d:3441 {viewBox=0 0 340 252}",
+        "r:11:fe6a9104",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 0.3, live range 100.79755884053742",
+      { over: { dep: "0.3", atr: "100.79755884053742" } },
+      "0.3/111/1345/96 dd0f29cb",
+      "11821:83193755",
+      [
+        "h:05b8841f:15156",
+        "r:11:aaa87342",
+        "h:b3d23de7:4314 {viewBox=0 0 340 45}",
+        "r:11:bb71dfe8",
+        "h:d9e771c5:3759 {viewBox=0 0 340 43}",
+        "r:11:535082c3",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 46, side range 106.8, down thickness 0.7000674567373606, hb_xm14hw, live ml2",
+      {
+        first: "hb_xm14hw",
+        live: "ml2",
+        over: { dep: "46", ssr: "106.8", dst: "0.7000674567373606" },
+      },
+      "46/118/869/95 b842f047",
+      "8003:5153e3e0",
+      [
+        "h:424b2baf:9641",
+        "r:12:10f20a2d",
+        "h:8fd17571:6291 {viewBox=0 0 340 110}",
+        "r:12:44468749",
+        "h:82ee518b:3942 {viewBox=0 0 340 262}",
+        "r:12:cdb5ae1f",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "side range 10.03440664861185",
+      { over: { ssr: "10.03440664861185" } },
+      "10/33/1345/96 bdaa8ab9",
+      "11789:fd9ed445",
+      [
+        "h:f43b6b33:14328",
+        "r:11:6c463757",
+        "h:1406c476:6255 {viewBox=0 0 340 96}",
+        "r:11:4ba0e617",
+        "h:c141b595:3910 {viewBox=0 0 340 95}",
+        "r:11:55143a42",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 82.54, side range 51.41440853353905",
+      { over: { dep: "82.54", ssr: "51.41440853353905" } },
+      "82.54/57/520/85 d052ed80",
+      "5057:02e82a10",
+      [
+        "h:0269ca96:2124",
+        "r:11:5cefc784",
+        "h:8576136b:7133 {viewBox=0 0 340 262}",
+        "r:11:3a718939",
+        "h:90c5842e:3195 {viewBox=0 0 340 262}",
+        "r:11:7c2f48e8",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 5.6688703210857465, side range 13.329834359996276, live range 10",
+      { over: { dep: "5.6688703210857465", ssr: "13.329834359996276", atr: "10" } },
+      "5.6688703210857465/15/1049/94 fa8c15e3",
+      "9403:3346a166",
+      [
+        "h:4a514095:10481",
+        "r:11:ab047c1b",
+        "h:4f90bb56:4450 {viewBox=0 0 340 109}",
+        "r:11:54b31654",
+        "h:0a16308f:3915 {viewBox=0 0 340 131}",
+        "r:11:5fbf2690",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 0.43, live range 1.9365104690585015, live atw 100.49",
+      {
+        over: { dep: "0.43", atr: "1.9365104690585015", atw: "100.49" },
+        behind: only(
+          "side1",
+          "side2",
+          "cone0",
+          "cone1",
+          "down0",
+          "down1",
+          "down2",
+          "live",
+          "livel",
+          "lives",
+          "livew",
+        ),
+      },
+      "0.43/4/1112/90 023fb44a",
+      "9838:9ee8d389",
+      [
+        "h:e3883146:11414",
+        "r:9:bf003cb7",
+        "h:6f6d96db:3454 {viewBox=0 0 340 78}",
+        "r:9:23c45ab1",
+        "h:dedffb14:3239 {viewBox=0 0 340 78}",
+        "r:9:66e11ce8",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 269.0870458902889, hb_xm14hw, live ml2",
+      { first: "hb_xm14hw", live: "ml2", over: { dep: "269.0870458902889" } },
+      "269.0870458902889/178/517/87 7f24c3ca",
+      "5211:2c6a1e9b",
+      [
+        "h:4c60fb83:2382",
+        "r:12:725bb52e",
+        "h:75537560:8812 {viewBox=0 0 340 262}",
+        "r:12:71deb6e1",
+        "h:1d2b3ed8:3346 {viewBox=0 0 340 262}",
+        "r:12:8875420c",
+        "t: [hidden]",
+      ],
+    ],
+  ];
+
+  it.each(rows)("%s", (label, spec, scene, log, views) => {
+    expectSection(label, spec, scene, log, views);
+  });
+});
+
+describe("the order of floating-point arithmetic, rows added for the survivors of a search at the pairs the page offers (batch 3)", () => {
+  // Each row is a page a visitor can set up, with a transducer and a live sonar that the page offers
+  // together (`secondary` and `liveView` of `transducers.ts`), that shows one change of the order of the
+  // operations of a formula in `beams.ts` that no row above shows. The inputs were found by the straddle
+  // search of `tools/mutation/straddle.cjs` (seeds 33 to 36, which draws only offered pairs), and made
+  // plain by `tools/mutation/minimise.cjs`: a typed number is the value the search found, in full where
+  // a short one does not show the change. The values are the real source's own; the rows pin its current
+  // numbers, not an independent oracle.
+  const rows: [string, Spec, string, string, string[]][] = [
+    [
+      "depth 2068.8, live range 2530.875926556851",
+      { over: { dep: "2068.8", atr: "2530.875926556851" } },
+      "2068.8/2784/694/86 c3daceb5",
+      "9946:47fdbf15",
+      [
+        "h:b8a9ffa4:24441",
+        "r:11:3b9818d0",
+        "h:63bdfdd7:7469 {viewBox=0 0 340 173}",
+        "r:11:25cc68fe",
+        "h:42b4d265:3257 {viewBox=0 0 340 171}",
+        "r:11:ea09969d",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 124.2, live range 248.08878666909405, one live fan, some beams ticked",
+      {
+        over: { dep: "124.2", atr: "248.08878666909405", "at-n": "1" },
+        behind: only("side1", "side2", "cone1", "live", "livel", "livew"),
+      },
+      "124.2/253/326/43 da79ac23",
+      "3383:5ad47e76",
+      [
+        "h:b924f1a4:5953",
+        "r:4:b47d6e96",
+        "h:6c740473:2866 {viewBox=0 0 340 128}",
+        "r:4:0d5fcaca",
+        "h:989bceb2:1805 {viewBox=0 0 340 129}",
+        "r:4:24b91c33",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 2068.8, live range 2514.424726577632",
+      { over: { dep: "2068.8", atr: "2514.424726577632" } },
+      "2068.8/2766/694/86 7d8ce209",
+      "9914:74173513",
+      [
+        "h:874c9c0e:23921",
+        "r:11:7ccb7a69",
+        "h:aeb62a6d:7489 {viewBox=0 0 340 174}",
+        "r:11:341fb2b6",
+        "h:aff715c2:3281 {viewBox=0 0 340 172}",
+        "r:11:73c4050f",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 4.369606201159055, side range 8.719999999999999, live range 7, the transducer Other",
+      {
+        first: "other",
+        over: { dep: "4.369606201159055", ssr: "8.719999999999999", atr: "7" },
+      },
+      "4.369606201159055/10/1049/94 d427a1f6",
+      "9371:451a42e0",
+      [
+        "h:53e1b889:10946",
+        "r:11:cbd11d48",
+        "h:6b32eeef:4531 {viewBox=0 0 340 121}",
+        "r:11:21b7d8ce",
+        "h:13a1edcc:3914 {viewBox=0 0 340 140}",
+        "r:11:4d092784",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 0.21, side range 2.097392568590434, live range 2.6, live ActiveTarget 2 XL, some beams ticked",
+      {
+        live: "at2xl",
+        over: { dep: "0.21", ssr: "2.097392568590434", atr: "2.6" },
+        behind: only("side0", "side1", "side2", "cone1", "down1", "live", "livew"),
+      },
+      "0.21/4/727/51 457233f1",
+      "6407:e6059384",
+      [
+        "h:603fb8d5:9022",
+        "r:6:ae193293",
+        "h:102ff37e:2910 {viewBox=0 0 340 55}",
+        "r:6:940f670e",
+        "h:2a8cf2a2:2445 {viewBox=0 0 340 70}",
+        "r:6:6337eb45",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 113.49802876796838",
+      { over: { dep: "113.49802876796838" } },
+      "113.49802876796838/75/520/85 32a191c8",
+      "5089:f21eeda0",
+      [
+        "h:77071c64:1620",
+        "r:11:7c26aabb",
+        "h:54d1fa03:6993 {viewBox=0 0 340 262}",
+        "r:11:86972082",
+        "h:d2fd8de6:3188 {viewBox=0 0 340 262}",
+        "r:11:497bde81",
+        "t: [hidden]",
+      ],
+    ],
+    [
+      "depth 1.02791982980571, hb_xnt9hw150, live ml2",
+      { first: "hb_xnt9hw150", live: "ml2", over: { dep: "1.02791982980571" } },
+      "1.02791982980571/33/1121/94 ccf8c2cc",
+      "9978:787ec435",
+      [
+        "h:dd75bb98:12712",
+        "r:10:59c69da2",
+        "h:0ef4da4c:3993 {viewBox=0 0 340 73}",
+        "r:10:f60add70",
+        "h:dad3de05:3464 {viewBox=0 0 340 48}",
+        "r:10:12e34eaf",
+        "t: [hidden]",
+      ],
+    ],
+  ];
+
+  it.each(rows)("%s", (label, spec, scene, log, views) => {
+    expectSection(label, spec, scene, log, views);
   });
 });

@@ -222,6 +222,31 @@ describe("findCycle on sample sources", () => {
     expect(findCycle(graph)).toEqual(["a.ts", "b.ts", "a.ts"]);
   });
 
+  it("finds a cycle behind a file's middle import, when its first and last lead nowhere", () => {
+    const graph = graphOf({
+      "a.ts": lines(
+        'import type { T } from "./types";',
+        'import { b } from "./b";',
+        'import { leaf } from "./leaf";',
+      ),
+      "b.ts": 'import { a } from "./a";',
+      "types.ts": "export type T = number;",
+      "leaf.ts": "export const leaf = 1;",
+    });
+    expect(graph.get("a.ts")).toEqual(["types.ts", "b.ts", "leaf.ts"]);
+    expect(findCycle(graph)).toEqual(["a.ts", "b.ts", "a.ts"]);
+  });
+
+  it("finds a cycle behind a file's first import, when its last leads nowhere", () => {
+    const graph = graphOf({
+      "a.ts": lines('import { b } from "./b";', 'import type { T } from "./types";'),
+      "b.ts": 'import { a } from "./a";',
+      "types.ts": "export type T = number;",
+    });
+    expect(graph.get("a.ts")).toEqual(["b.ts", "types.ts"]);
+    expect(findCycle(graph)).toEqual(["a.ts", "b.ts", "a.ts"]);
+  });
+
   it("finds a cycle between two later files that the first file does not lead to", () => {
     const graph = graphOf({
       "alone.ts": "export const alone = 1;",
@@ -269,7 +294,7 @@ describe("the real src/", () => {
     expect(graph.get("format.ts")).toEqual(["types.ts", "units.ts"]);
     expect(graph.get("units.ts")).toEqual(["types.ts"]);
     expect(graph.get("colour.ts")).toEqual(["types.ts"]);
-    expect(graph.get("state.ts")).toEqual(["labtabs.ts", "quickboat.ts", "types.ts"]);
+    expect(graph.get("state.ts")).toEqual(["labtabs.ts", "own.ts", "quickboat.ts", "types.ts"]);
     expect(graph.get("format.test.ts")).toEqual(["format.ts"]);
     expect(specifiers(sources["colour.test.ts"] ?? "")).toEqual([
       "../fixtures/legacy/all-open/dark/page.json",

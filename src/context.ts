@@ -6,7 +6,7 @@
  * `SectionView` by element id. The clicks on the buttons stay with the shell.
  */
 import { degList } from "./format";
-import { speedLabel } from "./settings";
+import { NO_DATA, type SourceStates, speedLabel } from "./settings";
 import type {
   Cone,
   Equipment,
@@ -40,6 +40,8 @@ interface ContextInput {
   readonly eq: Equipment;
   readonly names: Names;
   readonly fmt: Formatter;
+  /** The state of the source of the depth and the speed: a provider says No data where a typed field says what to fix. */
+  readonly sources?: SourceStates;
 }
 
 /** The button that ends every context line and takes the visitor to Settings. */
@@ -59,9 +61,12 @@ function shown(label: string, value: string): string {
  * speed that is no number is a dash; an angle is written in whole degrees as
  * the formatter writes it, also when it is no number.
  */
-export function contextView({ settings: a, eq, names, fmt }: ContextInput): SectionView {
-  const dep = shown("Depth", `${fmt.m(a.dep)}`);
-  const sog = shown("SOG", `${fmt.fmt(a.sog)} ${speedLabel(a.sogu)}`);
+export function contextView({ settings: a, eq, names, fmt, sources }: ContextInput): SectionView {
+  const dep = shown("Depth", sources?.depth === "nodata" ? NO_DATA : `${fmt.m(a.dep)}`);
+  const sog = shown(
+    "SOG",
+    sources?.sog === "nodata" ? NO_DATA : `${fmt.fmt(a.sog)} ${speedLabel(a.sogu)}`,
+  );
   const sideRange = shown(`${names.side} range`, `${fmt.m(a.ssr)}`);
   const liveRange = shown(`${names.live} range`, `${fmt.m(a.atr)}`);
   return {

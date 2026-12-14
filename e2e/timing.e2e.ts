@@ -112,7 +112,7 @@ test.describe("the copy buttons", () => {
     await open(page);
     await page.locator(button).click();
     await expect(page.locator(button)).toHaveText("Copied");
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("sonar@sugo.se");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("dispute@acuteping.com");
     await expect(page.locator(button)).toHaveText("Copy address", { timeout: 4000 });
     // The label is the button's own again when it is used a second time.
     await page.locator(button).click();
@@ -146,7 +146,7 @@ test.describe("the copy buttons", () => {
     await page.locator(button).click();
     await expect(page.locator(button)).toHaveText("Copied");
     expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([
-      "copy|sonar@sugo.se|true|fixed|0|p",
+      "copy|dispute@acuteping.com|true|fixed|0|p",
     ]);
     // The field the text was selected in is gone again.
     await expect(page.locator("textarea")).toHaveCount(0);
@@ -197,8 +197,8 @@ test.describe("the copy buttons", () => {
     await page.locator(button).click();
     await expect(page.locator(button)).toHaveText("Copied");
     expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([
-      "clipboard|sonar@sugo.se",
-      "copy|sonar@sugo.se",
+      "clipboard|dispute@acuteping.com",
+      "copy|dispute@acuteping.com",
     ]);
     await expect(page.locator("textarea")).toHaveCount(0);
   });
@@ -229,7 +229,7 @@ test.describe("the copy buttons", () => {
     await expect(page.locator(button)).toHaveText("Copy address");
   });
 
-  test("say that copying failed when the selection throws, on a button that copies details", async ({
+  test("say that copying failed when the selection throws, and leave no field behind, on a button that copies details", async ({
     page,
   }) => {
     await page.addInitScript(() => {
@@ -247,13 +247,13 @@ test.describe("the copy buttons", () => {
     await page.locator("#dsp-copy").click();
     await expect(page.locator("#dsp-copy")).toHaveText("Copy failed");
     await expect(page.locator("#dsp-copy")).toHaveText("Copy details", { timeout: 4000 });
-    // As on the earlier page: the field the text was selected in is not taken
-    // away when the selection throws, and it lies over the buttons.
-    await expect(page.locator("#dsp-dlg textarea")).toHaveCount(1);
-    const address = page.locator('#dsp-dlg button[data-copy="sonar@sugo.se"]');
+    // The field the text was selected in is taken away when the selection throws, so it
+    // does not lie over the buttons.
+    await expect(page.locator("#dsp-dlg textarea")).toHaveCount(0);
+    const address = page.locator('#dsp-dlg button[data-copy="dispute@acuteping.com"]');
     await address.evaluate((button) => (button as HTMLElement).click());
     await expect(address).toHaveText("Select and copy the address");
-    await expect(page.locator("#dsp-dlg textarea")).toHaveCount(2);
+    await expect(page.locator("#dsp-dlg textarea")).toHaveCount(0);
   });
 });
 
@@ -309,11 +309,12 @@ test.describe("the beams of the live sonar", () => {
     expect(await line(page)).toBe(twenty);
   });
 
-  test("of the last right settings are still drawn when a setting goes wrong before they are", async ({
+  test("of a change are not drawn when a setting goes wrong before they are, and the right ones are drawn once it is fixed", async ({
     page,
   }) => {
     const first = await start(page);
     const firstBeams = await beams(page);
+    const depth = await page.locator("#dep").inputValue();
     // What the line says and what the beams look like for a range of 20 m, and back.
     await set(page, "atr", "20");
     await page.clock.runFor(200);
@@ -333,15 +334,32 @@ test.describe("the beams of the live sonar", () => {
     await set(page, "dep", "");
     await page.clock.runFor(20);
     await expect(page.locator("#at-serr")).toHaveText("Fix the depth in Settings.");
-    expect(await line(page)).toBe(first);
-    expect(await beams(page)).toEqual(firstBeams);
-    // The wait of the range's change ends: its beams are drawn, under the message,
-    // with the depth the page had when the range changed, not with the empty one.
+    // The depth that fails empties the lines and clears the four pictures at once, without the
+    // wait, and nothing of the range's change is drawn.
+    expect(await line(page)).toBe("");
+    const cleared = await beams(page);
+    for (const [i, drawn] of cleared.entries()) expect(drawn, `beam ${i}`).not.toBe(firstBeams[i]);
+    for (const id of ["bvF", "bvD", "bvS", "bvW"]) {
+      expect((await picture(page, id)).colours, id).toBe(1);
+    }
+    // The wait of the range's change ends with the section stopped by the setting: its beams
+    // are not drawn under the message, now or later.
     await page.clock.runFor(100);
-    expect(await line(page)).toBe(twenty);
-    expect(await beams(page)).toEqual(twentyBeams);
-    await expect(page.locator("#at-serr")).toHaveText("Fix the depth in Settings.");
+    expect(await line(page)).toBe("");
+    expect(await beams(page)).toEqual(cleared);
     await page.clock.runFor(500);
+    expect(await line(page)).toBe("");
+    expect(await beams(page)).toEqual(cleared);
+    await expect(page.locator("#at-serr")).toHaveText("Fix the depth in Settings.");
+
+    // The depth fixed: the section is written again, and its beams are drawn 120 ms later, for
+    // the range of 20 m.
+    await set(page, "dep", depth);
+    await page.clock.runFor(20);
+    await expect(page.locator("#at-serr")).toBeHidden();
+    expect(await line(page)).toBe("");
+    expect(await beams(page)).toEqual(cleared);
+    await page.clock.runFor(200);
     expect(await line(page)).toBe(twenty);
     expect(await beams(page)).toEqual(twentyBeams);
   });
@@ -351,6 +369,7 @@ test.describe("the beams of the live sonar", () => {
     await expect(page.locator("#at-serr")).toHaveText("Fix the depth in Settings.");
     await page.waitForTimeout(300);
     await expect(page.locator("#bvF-t")).toBeEmpty();
-    await expect(page.locator("#f-in")).toBeEmpty();
+    await expect(page.locator("#f-in")).toHaveText("—");
+    expect((await picture(page, "bvF")).colours).toBe(1);
   });
 });

@@ -51,6 +51,20 @@ test("the tabs are in one line, and the strip scrolls sideways where they do not
   expect(now).not.toBe(other);
 });
 
+test("the strip does not scroll vertically, whichever tab is the current one", async ({ page }) => {
+  await gotoWith(page, { v: {} });
+  for (const key of KEYS) {
+    await page.locator(`#tab-${key}`).click();
+    const strip = await page
+      .locator("#tabs")
+      .evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
+    expect(
+      strip.scroll,
+      `the strip's content height with the ${key} tab current`,
+    ).toBeLessThanOrEqual(strip.client);
+  }
+});
+
 test("a tab shows its section and hides the one before, and the page draws only what is shown", async ({
   page,
 }) => {

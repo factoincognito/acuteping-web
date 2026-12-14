@@ -6,9 +6,20 @@
  * the style and the state of the 3D view are given.
  */
 import { rgba } from "./colour";
-import { DASH_DOTTED, DASH_DOUBLE, deg, dl, marks, rad } from "./format";
-import { fanPoly, hull, sectorPoly, ssAngles, ssCover, ssRange } from "./geometry";
-import { checkSettings } from "./settings";
+import { footprintOutline, isWholeCircle, sliceFootprint } from "./footprint";
+import {
+  blankView,
+  DASH_DOTTED,
+  DASH_DOUBLE,
+  deg,
+  dl,
+  escText,
+  lengthAsIs,
+  marks,
+  rad,
+} from "./format";
+import { fanPoly, hull, NO_GAP_UNDER, sectorPoly, ssAngles, ssCover, ssRange } from "./geometry";
+import { checkSettings, providerFault, type SourceStates } from "./settings";
 import type {
   Beam,
   ElementPatch,
@@ -40,7 +51,7 @@ const COLS = {
 } as const;
 
 /** The dash patterns of the side fans, in the order of their frequencies (line 976). */
-const SIDE_DASHES = ["", "6 4", DASH_DOTTED] as const;
+const SIDE_DASHES = [DASH_DOTTED, "6 4", DASH_DOTTED] as const;
 
 /** The colour of a beam that has none in `COLS`, by sonar. */
 const FALLBACK = { cone: "var(--s3)", down: "var(--s6)" } as const;
@@ -56,6 +67,9 @@ const NO_BEAMS = "<div><dt>No beams selected</dt><dd>tap one above</dd></div>";
 
 /** What a result says of a beam that never meets the bottom. */
 const NO_REACH = "doesn't reach the bottom";
+
+/** What a circle row says of a circle whose diameter the page writes as 0.00: it is a point straight below the transducer (decision of 2026-12-02). */
+const POINT_BELOW = "a point straight below the transducer";
 
 /** The names of the beams, as the page shows them for the chosen transducers. */
 type BeamNames = Pick<Names, "side" | "down" | "live" | "flat" | "wide">;
@@ -73,9 +87,10 @@ type RangeOf = Pick<Beam, "kf" | "maxr" | "kind">;
  * The beams the page compares, in the order it lists them (`beamList`, lines
  * 975 to 986): the side fans, the 2D cones and the down imaging fans of the
  * transducers, then the live sonar's five. A side fan is as wide as its
- * frequency's angle is of the widest, and the first has a dotted line: the
- * earlier lines test its dash pattern, an empty text, as no pattern and put in
- * the dotted one.
+ * frequency's angle is of the widest. The first has a dotted line, the second a
+ * dashed one and any other a dotted one: the earlier lines listed an empty text
+ * for the first, tested it as no pattern and put in the dotted one, so that no
+ * side fan is drawn solid, as its chip shows.
  */
 export function beamList(a: BeamSettings, names: BeamNames): Beam[] {
   const list: Beam[] = [];
@@ -87,7 +102,7 @@ export function beamList(a: BeamSettings, names: BeamNames): Beam[] {
       maxr: c.r,
       kf: c.a / a.swmax,
       col: "var(--s1)",
-      dash: SIDE_DASHES[i] || DASH_DOTTED,
+      dash: SIDE_DASHES[i] ?? DASH_DOTTED,
     });
   }
   for (const [i, c] of a.cone.entries()) {
@@ -198,18 +213,38 @@ export function bRange(a: Ranges, b: RangeOf): number {
   return b.kind === "at" ? a.atr : b.maxr || 1e4;
 }
 
-/** The start of a result about a beam: its range, or for a depth-limited beam its greatest depth (`rtag`, lines 1094 to 1098). */
+/** The start of a result about a beam: its range, or for a depth-limited beam its greatest depth (`rtag`, lines 1094 to 1098), as they are. */
 export function rtag(f: Formatter, a: Ranges, b: RangeOf): string {
   if (b.kf) {
     const R = ssRange(a, b.maxr);
-    return `range ${f.mNum(R, 0)}${R < a.ssr ? " (frequency max)" : ""} · `;
+    return `range ${lengthAsIs(f, R)}${R < a.ssr ? " (frequency max)" : ""} · `;
   }
-  if (b.kind === "at") return `range ${f.mNum(a.atr, 0)} · `;
-  return b.maxr ? `max depth ${f.mNum(b.maxr, 0)} · ` : "";
+  if (b.kind === "at") return `range ${lengthAsIs(f, a.atr)} · `;
+  return b.maxr ? `max depth ${lengthAsIs(f, b.maxr)} · ` : "";
 }
 
 /** The least and the greatest of a set of numbers. */
 export type Extent = readonly [number, number];
+
+/**
+ * Where one side of a side fan meets the bottom: from `xIn` to `xOut` metres out, or
+ * null where it does not. A range equal to the depth reaches the bottom at the one
+ * point under the boat (a reach of 0), as the SideScan section's beam view has it,
+ * and so covers a strip 0 wide for a fan that reaches straight down (an inner edge
+ * under `NO_GAP_UNDER`); a fan with a gap under the boat covers nothing there.
+ */
+function sideStrip(
+  H: number,
+  R: number,
+  sa: { readonly aIn: number; readonly aOut: number },
+): Extent | null {
+  const xIn = H / Math.tan(sa.aIn);
+  const reach = R >= H ? Math.sqrt(R * R - H * H) : Number.NaN;
+  const xOut = Math.min(reach, sa.aOut > 0 ? H / Math.tan(sa.aOut) : Number.POSITIVE_INFINITY);
+  if (Number.isNaN(xOut)) return null;
+  if (xOut > xIn) return [xIn, xOut];
+  return xIn < NO_GAP_UNDER && xOut >= 0 ? [xOut, xOut] : null;
+}
 
 /** The ring or band of bottom the flat and the wide mode light up. */
 export interface AtRing {
@@ -219,6 +254,12 @@ export interface AtRing {
   readonly h2: number;
   /** Half the angle it spans, in radians. */
   readonly span: number;
+  /**
+   * Set where the slice passes straight down: how far out the sector behind the boat reaches, in
+   * metres. `h1` is then 0 and `h2` is how far the sector ahead reaches; for a whole circle both
+   * are the greater of the two.
+   */
+  readonly behind?: number;
   /** The bearings it is drawn at, in radians. */
   readonly azs: readonly number[];
 }
@@ -380,23 +421,35 @@ export function atGeo(b: AtBeam, a: AtSettings): AtGeometry {
         });
       }
     }
-    if (R >= H) {
-      const h1 = H / Math.tan(ehi);
-      const h2 = Math.min(elo > 0 ? H / Math.tan(elo) : Number.POSITIVE_INFINITY, rmax);
-      if (h2 > h1) {
-        const outer: Point[] = [];
-        const inner: Point[] = [];
-        for (const az of azs) {
-          outer.push([h2 * Math.cos(az), h2 * Math.sin(az)]);
-          inner.unshift([h1 * Math.cos(az), h1 * Math.sin(az)]);
-          for (let j = 0; j <= 6; j++) {
-            const r = h1 + ((h2 - h1) * j) / 6;
-            pts.push([r * Math.cos(az), r * Math.sin(az)]);
-          }
+    const fp = R >= H ? sliceFootprint(sb, ht, H, rmax) : null;
+    if (fp?.behind) {
+      // The slice passes straight down: the sector ahead and the sector behind, from 0.
+      const whole = isWholeCircle(span);
+      const reach = whole ? Math.max(fp.ahead.to, fp.behind.to) : null;
+      const ahead = reach ?? fp.ahead.to;
+      const behind = reach ?? fp.behind.to;
+      for (const az of azs) {
+        for (let j = 0; j <= 6; j++) {
+          pts.push([(ahead * j * Math.cos(az)) / 6, (ahead * j * Math.sin(az)) / 6]);
+          pts.push([(-behind * j * Math.cos(az)) / 6, (-behind * j * Math.sin(az)) / 6]);
         }
-        foot = [outer.concat(inner)];
-        ring = { h1, h2, span, azs };
       }
+      foot = footprintOutline(fp, span, azs, whole);
+      ring = { h1: 0, h2: ahead, span, azs, behind };
+    } else if (fp) {
+      const { from: h1, to: h2 } = fp.ahead;
+      const outer: Point[] = [];
+      const inner: Point[] = [];
+      for (const az of azs) {
+        outer.push([h2 * Math.cos(az), h2 * Math.sin(az)]);
+        inner.unshift([h1 * Math.cos(az), h1 * Math.sin(az)]);
+        for (let j = 0; j <= 6; j++) {
+          const r = h1 + ((h2 - h1) * j) / 6;
+          pts.push([r * Math.cos(az), r * Math.sin(az)]);
+        }
+      }
+      foot = [outer.concat(inner)];
+      ring = { h1, h2, span, azs };
     }
   }
   const rays: AtRay[] = dirs.map((d) => {
@@ -434,6 +487,11 @@ export function atFootTxt(
   if (!r) return none;
   const deg2 = f.num((2 * r.span * 180) / Math.PI, 0);
   const all = isRing(r);
+  if (r.behind !== undefined) {
+    // The slice passes straight down: the band ahead and the band behind, each from straight below.
+    if (all) return `${tag}bottom all around, ${f.len(r.h1)} to ${f.m(r.h2)} out`;
+    return `${tag}a band of bottom across ${deg2}°, ${f.len(r.h1)} to ${f.m(r.h2)} out ahead and ${f.len(r.h1)} to ${f.m(r.behind)} out behind (horizontally)`;
+  }
   return `${tag}${all ? "a ring of bottom all around, " : `a band of bottom across ${deg2}°, `}${f.len(r.h1)} to ${f.m(r.h2)} out${all ? "" : " (horizontally)"}`;
 }
 
@@ -451,6 +509,8 @@ export interface BeamsInput {
   readonly names: BeamNames;
   readonly local: SectionLocal;
   readonly fmt: Formatter;
+  /** The state of the source of the depth and the speed: a provider says No data where a typed field says what to fix. */
+  readonly sources?: SourceStates;
 }
 
 /** The value of the field `ssalign`, or undefined where the page has none or it is no text. */
@@ -475,9 +535,6 @@ interface Shape {
   readonly txt: string;
 }
 
-/** The message of the error the earlier page throws where a shape that is no circle has no outline (line 1143). */
-const NO_OUTLINE = "Cannot read properties of undefined (reading 'map')";
-
 /** How wide the footprints picture is drawn, in the units of its drawing. */
 const FP = { half: 158, centre: 170 } as const;
 
@@ -486,8 +543,9 @@ const FP = { half: 158, centre: 170 } as const;
  * 1100 to 1153): `fp-svg`, the picture, and `fp-res`, a result row for each
  * beam. Of `settings` it reads the depth, the ranges, the angles and mounts;
  * of `ui` the beams that are ticked. A 2D cone whose greatest depth is the
- * depth itself has a circle of radius 0, which the earlier lines then draw as
- * an outline it does not have: they throw a TypeError, and so does this.
+ * depth itself has a circle of radius 0, which is drawn as a circle of that
+ * radius (the earlier lines took it for a fan without an outline and threw a
+ * TypeError).
  */
 export function footprintView(input: BeamsInput): SectionView {
   const { settings: a, eq, ui, names, fmt: f } = input;
@@ -500,13 +558,12 @@ export function footprintView(input: BeamsInput): SectionView {
       const sa = ssAngles(b.kf, a.sso, a.swmax, align);
       const R = ssRange(a, b.maxr);
       const t = a.sst * b.kf;
-      const xIn = d / Math.tan(sa.aIn);
-      const reach = R > d ? Math.sqrt(R * R - d * d) : Number.NaN;
-      const xO = Math.min(reach, sa.aOut > 0 ? d / Math.tan(sa.aOut) : Number.POSITIVE_INFINITY);
-      if (Number.isNaN(xO) || !(xO > xIn)) {
+      const strip = sideStrip(d, R, sa);
+      if (!strip) {
         shapes.push({ b, none: true, txt: `${rtag(f, a, b)}${NO_REACH}` });
         continue;
       }
+      const [xIn, xO] = strip;
       const polys = [-1, 1].map((sd) => {
         const up: Point[] = [];
         const dn: Point[] = [];
@@ -537,7 +594,9 @@ export function footprintView(input: BeamsInput): SectionView {
         big: b.mode === "F" ? 1500 : 1800,
         txt: atFootTxt(f, b, a, gf),
       });
-      for (const q of gf.foot[0] ?? []) ext = Math.max(ext, Math.abs(q[0]), Math.abs(q[1]));
+      for (const pl of gf.foot) {
+        for (const q of pl) ext = Math.max(ext, Math.abs(q[0]), Math.abs(q[1]));
+      }
     } else if (b.kind === "cone") {
       const Rc = bRange(a, b);
       if (Rc < d) {
@@ -568,6 +627,15 @@ export function footprintView(input: BeamsInput): SectionView {
   }
   const S = FP.half / ext;
   const C = FP.centre;
+  // A circle whose radius in the picture is written 0.0 is not drawn: a row of a point says so, a row of a circle says that it is too small.
+  const rowText = (sh: Shape): string => {
+    if (sh.r === undefined) return sh.txt;
+    const drawn = (sh.r * S).toFixed(1) !== "0.0";
+    if (f.shown(2 * sh.r) < 0.005) {
+      return `${rtag(f, a, sh.b)}${POINT_BELOW}${drawn ? "" : " (not drawn)"}`;
+    }
+    return drawn ? sh.txt : `${sh.txt} (too small to draw at this scale)`;
+  };
   let g = "";
   g +=
     '<rect x="4" y="4" width="332" height="332" rx="8" fill="var(--water)" fill-opacity="0.07"/>';
@@ -583,17 +651,17 @@ export function footprintView(input: BeamsInput): SectionView {
     const along = at * S * 0.707;
     g += `<circle cx="${C}" cy="${C}" r="${at * S}" fill="none" stroke="var(--line)" stroke-width="0.6" stroke-dasharray="2 4"/><text x="${C + along + 3}" y="${C - along - 3}" font-family="var(--font-data)" font-size="10" fill="var(--muted)">${value} ${f.unit}</text>`;
   }
-  const size = (sh: Shape): number => (sh.r ? sh.r : sh.big ? sh.big : sh.multi ? 2e3 : 1e3);
+  // A circle is told by its radius, which may be 0 (a depth equal to the cone's greatest depth).
+  const size = (sh: Shape): number =>
+    sh.r !== undefined ? sh.r : sh.big ? sh.big : sh.multi ? 2e3 : 1e3;
   for (const sh of shapes.slice().sort((x, y) => size(y) - size(x))) {
     if (sh.none) continue;
     const sty = ` fill="${sh.b.col}" fill-opacity="0.16" stroke="${sh.b.col}" stroke-width="2"${sh.b.dash ? ` stroke-dasharray="${sh.b.dash}"` : ""}`;
-    const poly = (pts: Polygon | undefined): string => {
-      if (!pts) throw new TypeError(NO_OUTLINE);
-      return `<polygon points="${pts.map((p) => `${(C + p[0] * S).toFixed(1)},${(C - p[1] * S).toFixed(1)}`).join(" ")}"${sty}/>`;
-    };
-    if (sh.r) g += `<circle cx="${C}" cy="${C}" r="${(sh.r * S).toFixed(1)}"${sty}/>`;
+    const poly = (pts: Polygon): string =>
+      `<polygon points="${pts.map((p) => `${(C + p[0] * S).toFixed(1)},${(C - p[1] * S).toFixed(1)}`).join(" ")}"${sty}/>`;
+    if (sh.r !== undefined) g += `<circle cx="${C}" cy="${C}" r="${(sh.r * S).toFixed(1)}"${sty}/>`;
     else if (sh.multi) for (const p of sh.multi) g += poly(p);
-    else g += poly(sh.pts);
+    else if (sh.pts) g += poly(sh.pts);
   }
   g += `<path d="M ${C} ${C - 9} L ${C + 4} ${C - 1} L ${C + 4} ${C + 8} L ${C - 4} ${C + 8} L ${C - 4} ${C - 1} Z" fill="var(--fg)"/>`;
   g += `<text x="12" y="18" font-size="11" fill="var(--muted)">↑ heading</text><text x="10" y="${C - 6}" font-size="11" fill="var(--muted)">port</text><text x="330" y="${C - 6}" text-anchor="end" font-size="11" fill="var(--muted)">starboard</text>`;
@@ -606,7 +674,9 @@ export function footprintView(input: BeamsInput): SectionView {
   g += `<text x="330" y="330" text-anchor="end" font-family="var(--font-data)" font-size="10" fill="var(--muted)">${f.m(d)} deep</text>`;
   return {
     "fp-svg": { html: g },
-    "fp-res": { html: shapes.length ? dl(shapes.map((sh) => [sh.b.name, sh.txt])) : NO_BEAMS },
+    "fp-res": {
+      html: shapes.length ? dl(shapes.map((sh) => [escText(sh.b.name), rowText(sh)])) : NO_BEAMS,
+    },
   };
 }
 
@@ -728,13 +798,12 @@ export function behindView(input: BeamsInput): SectionView {
       const p1 = Math.PI / 2 - sa.aIn;
       const p2 = Math.PI / 2 - sa.aOut;
       polys.push(sectorPoly(-p2, -p1, R, H), sectorPoly(p1, p2, R, H));
-      const xIn = H / Math.tan(sa.aIn);
-      const reach = R > H ? Math.sqrt(R * R - H * H) : Number.NaN;
-      const xO = Math.min(reach, sa.aOut > 0 ? H / Math.tan(sa.aOut) : Number.POSITIVE_INFINITY);
-      if (!Number.isNaN(xO) && xO > xIn) {
+      const strip = sideStrip(H, R, sa);
+      if (strip) {
+        const [xIn, xO] = strip;
         foot.push([-xO, -xIn], [xIn, xO]);
-        rows.push([b.name, `${rtag(f, a, b)}${ssCover(f, xIn, xO)}`]);
-      } else rows.push([b.name, `${rtag(f, a, b)}${NO_REACH}`]);
+        rows.push([escText(b.name), `${rtag(f, a, b)}${ssCover(f, xIn, xO)}`]);
+      } else rows.push([escText(b.name), `${rtag(f, a, b)}${NO_REACH}`]);
     } else if (b.mode) {
       const gb = atGeo(b, a);
       polys.push(hull([[0, 0] as Point].concat(gb.rays.map((r): Point => [r.p[1], r.p[2]]))));
@@ -742,10 +811,10 @@ export function behindView(input: BeamsInput): SectionView {
       if (yr) {
         foot.push(yr);
         rows.push([
-          b.name,
+          escText(b.name),
           `${rtag(f, a, b)}${f.m(yr[1] - yr[0])} wide on the bottom, side to side`,
         ]);
-      } else rows.push([b.name, `${rtag(f, a, b)}${NO_REACH}`]);
+      } else rows.push([escText(b.name), `${rtag(f, a, b)}${NO_REACH}`]);
     } else {
       const ang = (b.rot ? b.th : b.ang) ?? Number.NaN;
       const Rb = bRange(a, b);
@@ -755,10 +824,10 @@ export function behindView(input: BeamsInput): SectionView {
         const xw = Math.min(H * Math.tan(hf), Math.sqrt(Rb * Rb - H * H));
         foot.push([-xw, xw]);
         rows.push([
-          `${b.name} (${f.num(ang, 0)}°)`,
+          `${escText(b.name)} (${f.num(ang, 0)}°)`,
           `${rtag(f, a, b)}${f.m(2 * xw)} wide on the bottom`,
         ]);
-      } else rows.push([b.name, `${rtag(f, a, b)}${NO_REACH}`]);
+      } else rows.push([escText(b.name), `${rtag(f, a, b)}${NO_REACH}`]);
     }
     items.push({ b, polys, foot });
   }
@@ -847,12 +916,8 @@ function sideLength(b: Beam, a: RaySettings, align: string | undefined): number 
   if (b.kf) {
     const sa = ssAngles(b.kf, a.sso, a.swmax, align);
     const range = ssRange(a, b.maxr);
-    const rch = range > H ? Math.sqrt(range ** 2 - H * H) : Number.NaN;
-    const xO = Math.min(rch, sa.aOut > 0 ? H / Math.tan(sa.aOut) : Number.POSITIVE_INFINITY);
-    const xI = H / Math.tan(sa.aIn);
-    return !Number.isNaN(xO) && xO > xI
-      ? 2 * Math.hypot(xO, H) * Math.tan(rad((a.sst * b.kf) / 2))
-      : Number.NaN;
+    const strip = sideStrip(H, range, sa);
+    return strip ? 2 * Math.hypot(strip[1], H) * Math.tan(rad((a.sst * b.kf) / 2)) : Number.NaN;
   }
   const Rr = bRange(a, b);
   if (Rr < H) return Number.NaN;
@@ -890,7 +955,7 @@ export function sideView(input: BeamsInput): SectionView {
       const reach = xr
         ? `${f.m(xr[1] - xr[0])} front to back on the bottom, from ${Math.abs(xr[0]) < LEVEL_WITH ? "level with the transducer" : xr[0] < 0 ? `${f.m(-xr[0])} behind` : `${f.m(xr[0])} ahead`} to ${f.m(xr[1])} ahead`
         : NO_REACH;
-      rows.push([b.name, `${rtag(f, a, b)}${reach}`]);
+      rows.push([escText(b.name), `${rtag(f, a, b)}${reach}`]);
       continue;
     }
     const rays = beamRays(b, a, align);
@@ -902,7 +967,7 @@ export function sideView(input: BeamsInput): SectionView {
     });
     const len = sideLength(b, a, align);
     rows.push([
-      b.name,
+      escText(b.name),
       `${rtag(f, a, b)}${Number.isFinite(len) ? `up to ${f.m(len)} front to back on the bottom` : NO_REACH}`,
     ]);
   }
@@ -1129,9 +1194,9 @@ export function buildScene(
       add(b.col, b.dash, [cen], []);
       if (g3.foot) {
         const c3 = colOf(b.col, theme);
-        const fl: Point3[] = (g3.foot[0] ?? []).map((q): Point3 => [q[0], q[1], H]);
+        const fls = g3.foot.map((pl) => pl.map((q): Point3 => [q[0], q[1], H]));
         const rg = g3.ring;
-        if (rg) {
+        if (rg && rg.behind === undefined) {
           for (let k = 0; k < rg.azs.length - 1; k++) {
             const z0 = rg.azs[k] ?? Number.NaN;
             const z1 = rg.azs[k + 1] ?? Number.NaN;
@@ -1148,12 +1213,16 @@ export function buildScene(
             }
           }
         } else {
-          for (const p of fill(fl)) {
-            tris.push({ p, f: rgba(c3, FOOTPRINT.opacity), foot: true });
+          for (const fl of fls) {
+            for (const p of fill(fl)) {
+              tris.push({ p, f: rgba(c3, FOOTPRINT.opacity), foot: true });
+            }
           }
         }
-        lines.push({ p: closed(fl), c: c3, w: FOOTPRINT.width, d: "" });
-        reach(fl);
+        for (const fl of fls) {
+          lines.push({ p: closed(fl), c: c3, w: FOOTPRINT.width, d: "" });
+          reach(fl);
+        }
       }
       continue;
     }
@@ -1168,10 +1237,9 @@ export function buildScene(
           sh.push([0, sd * Math.cos(e) * L, Math.sin(e) * L]);
         }
         sheets.push(sh);
-        const xIn = H / Math.tan(sa.aIn);
-        const reachX = R > H ? Math.sqrt(R * R - H * H) : Number.NaN;
-        const xO = Math.min(reachX, sa.aOut > 0 ? H / Math.tan(sa.aOut) : Number.POSITIVE_INFINITY);
-        if (!Number.isNaN(xO) && xO > xIn) {
+        const strip = sideStrip(H, R, sa);
+        if (strip) {
+          const [xIn, xO] = strip;
           const up: Point3[] = [];
           const dn: Point3[] = [];
           for (let k = 0; k <= FOOT_STEPS; k++) {
@@ -1237,10 +1305,14 @@ const DOT_RADIUS = 5;
  * Draws the 3D scene at the angle, zoom and stretch of `scene3d` (`render3D`,
  * lines 1287 to 1325): the bottom and its grid, the outline of the surface,
  * the triangles from far to near, the outlines, the boat, and the labels, on a
- * canvas of the size it has. With no scene built yet it draws nothing.
+ * canvas of the size it has. With no scene, as before the first is built and
+ * while a setting stops the section, it clears the canvas.
  */
 export function paintScene(surface: Surface, scene: Scene3d | null, input: ScenePaintInput): void {
-  if (!scene) return;
+  if (!scene) {
+    surface.ctx.clearRect(0, 0, surface.width, surface.height);
+    return;
+  }
   const ctx = surface.ctx;
   const W = surface.width;
   const Hc = surface.height;
@@ -1412,6 +1484,17 @@ export const KEYS = [
 /** The canvas `paintScene` draws on, by id. */
 export const CANVAS = "b3d";
 
+/**
+ * What the section writes while a setting stops it, besides its message: the
+ * three views and their result lists are empty, the two pictures that set a
+ * `viewBox` with the one their markup gives them. The 3D view is drawn by
+ * `paintScene`, which clears the canvas when it has no scene.
+ */
+const SETTINGS_BLANK = blankView({
+  boxes: { "ssb-all": "0 0 340 200", "side-svg": "0 0 340 200" },
+  empty: ["allb-res", "fp-svg", "fp-res", "side-res"],
+});
+
 /** A message in its element, which is hidden when there is none (`showErr`, line 12). */
 function shownIn(message: string): ElementPatch {
   return { text: message, hidden: message === "" };
@@ -1437,14 +1520,18 @@ function problemOf(a: Settings, eq: Equipment, names: BeamNames): string {
  * What All beams compared writes (`renderCmp`, lines 1349 to 1354, less what
  * the legend and the 3D view are): the message `cmp-serr`, always, and while
  * nothing stops the section the view from behind, the footprints and the side
- * view. While something stops it nothing else is written, and the elements
- * keep what they had. Throws where `footprintView` throws, which the earlier
+ * view. While something stops it the message is written with `SETTINGS_BLANK`.
+ * Throws where `footprintView` throws, which the earlier
  * lines do too, after they have written the view from behind: the earlier page
  * leaves that view written, and this view writes nothing then.
  */
 export function compareView(input: BeamsInput): SectionView {
   const bad = problemOf(input.settings, input.eq, input.names);
-  if (bad) return { "cmp-serr": shownIn(`Fix the ${bad} in Settings.`) };
+  if (bad) {
+    const said =
+      bad === "depth" ? providerFault(input.sources, "depth", input.settings.ms) : undefined;
+    return { ...SETTINGS_BLANK, "cmp-serr": shownIn(said ?? `Fix the ${bad} in Settings.`) };
+  }
   return {
     "cmp-serr": shownIn(""),
     ...behindView(input),

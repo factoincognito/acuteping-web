@@ -10,6 +10,14 @@
  * are in full. The second part compares the "?" buttons of the earlier page's
  * preset cards, as they were recorded in a browser (`fixtures/legacy/`), with
  * the topics the module has.
+ *
+ * Exception to the earlier page: its dimension arrow (`hdim`, line 1588) wrote
+ * the points of its two arrowheads unrounded; the module writes them to one
+ * decimal, as the other helpers do. Every digest below of a picture, or of a
+ * view that holds one, with such an arrow is the digest of the earlier page's
+ * text with those points rounded (checked, for each of the pictures and views
+ * these rows build, by comparing the earlier lines' text with its points
+ * rounded to the module's text); 106 digests changed this way.
  */
 import { dataRows } from "./datacards";
 import { createFormatter } from "./format";
@@ -27,6 +35,52 @@ import {
 import { parseSettings } from "./settings";
 import { combined, livePreset, namesOf } from "./transducers";
 import type { Names, RawFields, SavedValue, SectionView } from "./types";
+
+/**
+ * The plain decimal of a number written with an exponent, such as "1e9" or
+ * "2.5e-323". A field takes plain decimals only, so a test that wants a huge or
+ * a tiny number types its digits.
+ */
+function plain(exponent: string): string {
+  const [mantissa = "", power = "0"] = exponent.split("e");
+  const sign = mantissa.startsWith("-") ? "-" : "";
+  const [whole = "", fraction = ""] = mantissa.replace("-", "").split(".");
+  const digits = whole + fraction;
+  const point = whole.length + Number(power);
+  if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`;
+  if (point >= digits.length) return `${sign}${digits}${"0".repeat(point - digits.length)}`;
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+}
+
+// The "?" pictures name the figures of the cards by their number, and every expected value was
+// printed by the earlier page, which had neither the Garmin LiveScope 2 presets nor the Accuphy
+// presets (they would shift the numbers of the figures after them), nor the Blue Bottle figures
+// at confidence 2. The data below is the registry as the earlier page had it; the new presets
+// are pinned, against the real registry, in `datacards-presets.test.ts` and
+// `datacards-accuphy.test.ts`.
+// The earlier page named the two Other presets "Other (Garmin or anything else: enter your own)"
+// and "Other (enter your own)"; the real registry names them apart, and `presets.test.ts` pins
+// those names. The data below carries the earlier names.
+jest.mock("./sources", () => {
+  const real = jest.requireActual<typeof import("./sources")>("./sources");
+  const nose = real.IMG_RATED.lowrance_nose;
+  return {
+    ...real,
+    IMG_RATED: {
+      ...real.IMG_RATED,
+      other: { ...real.IMG_RATED.other, label: "Other (Garmin or anything else: enter your own)" },
+      lowrance_nose: { ...nose, down: nose.down.map((c) => ({ ...c, c: 3 })) },
+    },
+    LIVE_RATED: Object.fromEntries(
+      Object.entries(real.LIVE_RATED)
+        .filter(([key]) => !key.startsWith("lvs2_") && !key.startsWith("pinglive"))
+        .map(([key, preset]) => [
+          key,
+          key === "other" ? { ...preset, label: "Other (enter your own)" } : preset,
+        ]),
+    ),
+  };
+});
 
 /** FNV-1a, 32 bit, over bytes, as eight hex digits (fixtures/README.md). */
 function fnv1aOf(bytes: Uint8Array): string {
@@ -246,24 +300,24 @@ const SETS: readonly Set[] = [
     "",
     "at2",
     {
-      dep: "1e308",
-      sog: "1e300",
-      ssr: "1e9",
-      atr: "1e6",
-      zt: "1e5",
-      dst: "1e3",
-      sso: "1e3",
-      sst: "1e3",
-      atw: "1e3",
-      att: "1e3",
-      atsb: "1e3",
-      atfa: "1e3",
-      cone0: "1e3",
-      cone1: "1e3",
-      down0: "1e3",
-      down1: "1e3",
-      side0: "1e3",
-      side1: "1e3",
+      dep: plain("1e308"),
+      sog: plain("1e300"),
+      ssr: plain("1e9"),
+      atr: plain("1e6"),
+      zt: plain("1e5"),
+      dst: plain("1e3"),
+      sso: plain("1e3"),
+      sst: plain("1e3"),
+      atw: plain("1e3"),
+      att: plain("1e3"),
+      atsb: plain("1e3"),
+      atfa: plain("1e3"),
+      cone0: plain("1e3"),
+      cone1: plain("1e3"),
+      down0: plain("1e3"),
+      down1: plain("1e3"),
+      side0: plain("1e3"),
+      side1: plain("1e3"),
     },
     "en-US",
   ],
@@ -273,21 +327,21 @@ const SETS: readonly Set[] = [
     "",
     "at2",
     {
-      dep: "1e-9",
-      sog: "1e-9",
-      ssr: "1e-9",
-      atr: "1e-9",
-      zt: "1e-9",
-      dst: "1e-9",
-      sso: "1e-9",
-      sst: "1e-9",
-      atw: "1e-9",
-      att: "1e-9",
-      atsb: "1e-9",
-      atfa: "1e-9",
-      cone0: "1e-9",
-      down0: "1e-9",
-      side0: "1e-9",
+      dep: plain("1e-9"),
+      sog: plain("1e-9"),
+      ssr: plain("1e-9"),
+      atr: plain("1e-9"),
+      zt: plain("1e-9"),
+      dst: plain("1e-9"),
+      sso: plain("1e-9"),
+      sst: plain("1e-9"),
+      atw: plain("1e-9"),
+      att: plain("1e-9"),
+      atsb: plain("1e-9"),
+      atfa: plain("1e-9"),
+      cone0: plain("1e-9"),
+      down0: plain("1e-9"),
+      side0: plain("1e-9"),
     },
     "en-US",
   ],
@@ -339,6 +393,8 @@ const SETS: readonly Set[] = [
     },
     "sv-SE",
   ],
+  // The earlier page read sog "0x10" and ssr "1e3" as numbers; a field takes plain decimals only now, so the
+  // same numbers are typed as 16 and 1000, which is what the recorded pictures show.
   [
     "text",
     "lowrance",
@@ -346,8 +402,8 @@ const SETS: readonly Set[] = [
     "at2",
     {
       dep: "abc",
-      sog: "0x10",
-      ssr: "1e3",
+      sog: "16",
+      ssr: "1000",
       atr: "",
       zt: "Infinity",
       dst: "3 ",
@@ -414,11 +470,11 @@ function canon(view: SectionView | undefined): unknown {
 /** The digest and the length of what the handler of a "?" button in Settings writes, by set, for each of `IDS`. */
 const SETTING: Readonly<Record<string, readonly string[]>> = {
   base: [
-    "3e315efa:1685",
+    "5492821a:1593",
     "ad948a5c:1957",
-    "ea4a4e45:2707",
-    "cc03e973:1666",
-    "3d1c4378:1386",
+    "eeb7b797:2580",
+    "47465332:1543",
+    "742ab914:1294",
     "0496c421:2202",
     "c89445cb:2261",
     "9b04fcf9:2169",
@@ -428,9 +484,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "0eaebacc:2742",
     "8eb2789d:1526",
     "2ffbc9d3:1586",
-    "3a86091f:2520",
-    "42aad7fb:2524",
-    "fe0c4e7e:2524",
+    "e337facc:2402",
+    "c5157d72:2402",
+    "185e90af:2402",
     "502b8376:2160",
     "396a8440:2160",
     "014ba6c5:2160",
@@ -440,14 +496,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "00709a61:1598",
     "03c62676:1598",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   "base-sv": [
-    "abd55ad0:1685",
+    "a039bbf0:1593",
     "a7a85b6c:1957",
-    "f8cb4f5b:2707",
-    "dfe606cd:1666",
-    "f131d632:1386",
+    "28a92371:2580",
+    "21fd76e0:1543",
+    "df4d4a8e:1294",
     "0496c421:2202",
     "c89445cb:2261",
     "9b04fcf9:2169",
@@ -457,9 +513,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "0eaebacc:2742",
     "8eb2789d:1526",
     "2ffbc9d3:1586",
-    "42a291a5:2520",
-    "4a417961:2524",
-    "9952855c:2524",
+    "e1289cde:2402",
+    "c63ac2f0:2402",
+    "a6ad2d35:2402",
     "502b8376:2160",
     "396a8440:2160",
     "014ba6c5:2160",
@@ -469,14 +525,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "00709a61:1598",
     "03c62676:1598",
     "77074ba4:4",
-    "3efe57b2:2012",
+    "ad1d89ff:1918",
   ],
   hb3: [
-    "3e315efa:1685",
+    "5492821a:1593",
     "ad948a5c:1957",
-    "a082790e:2709",
-    "cc03e973:1666",
-    "3d1c4378:1386",
+    "8b00be43:2584",
+    "47465332:1543",
+    "742ab914:1294",
     "3493eda6:2212",
     "9476956a:2259",
     "b7a28689:2189",
@@ -486,9 +542,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "21d70a8d:2741",
     "bba32dc9:1540",
     "03ec74a5:1587",
-    "05b94604:2524",
-    "902540b4:2524",
-    "fe0c4e7e:2524",
+    "5a8b164e:2402",
+    "3a873023:2402",
+    "185e90af:2402",
     "7bd0c9c5:2164",
     "48c5bec4:2168",
     "dda4cca3:2164",
@@ -498,14 +554,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "9dcc58b5:1600",
     "01a5651b:1602",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   second: [
-    "3e315efa:1685",
+    "5492821a:1593",
     "ad948a5c:1957",
-    "a082790e:2709",
-    "cc03e973:1666",
-    "3d1c4378:1386",
+    "8b00be43:2584",
+    "47465332:1543",
+    "742ab914:1294",
     "5338005d:2215",
     "0ca73433:2262",
     "c04444f0:2172",
@@ -515,26 +571,26 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "21d70a8d:2741",
     "7328f767:1531",
     "03ec74a5:1587",
-    "05b94604:2524",
-    "902540b4:2524",
-    "fe0c4e7e:2524",
+    "5a8b164e:2402",
+    "3a873023:2402",
+    "611cd1bc:2402",
     "7bd0c9c5:2164",
     "48c5bec4:2168",
     "dda4cca3:2164",
-    "344f19de:2168",
+    "4fc175fe:2164",
     "343948d7:1600",
     "8f915a76:1600",
     "9dcc58b5:1600",
-    "01a5651b:1602",
+    "5f14baaa:1600",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   other: [
-    "3e315efa:1685",
+    "5492821a:1593",
     "ad948a5c:1957",
-    "1cdf8f10:2711",
-    "cc03e973:1666",
-    "3d1c4378:1386",
+    "156a799c:2584",
+    "47465332:1543",
+    "742ab914:1294",
     "d7b60a50:2215",
     "c89445cb:2261",
     "335b5c29:2177",
@@ -544,9 +600,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "0eaebacc:2742",
     "0fae1f09:1534",
     "03ec74a5:1587",
-    "3a86091f:2520",
-    "42aad7fb:2524",
-    "fe0c4e7e:2524",
+    "e337facc:2402",
+    "c5157d72:2402",
+    "185e90af:2402",
     "922046c5:2164",
     "df0d1e84:2168",
     "ce126167:2168",
@@ -556,14 +612,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "0b833664:1602",
     "188806fb:1602",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   lvs34: [
-    "3e315efa:1685",
+    "5492821a:1593",
     "ad948a5c:1957",
-    "ea4a4e45:2707",
-    "cc03e973:1666",
-    "3d1c4378:1386",
+    "eeb7b797:2580",
+    "47465332:1543",
+    "742ab914:1294",
     "4b27e9b0:2221",
     "c89445cb:2261",
     "614ebab9:2181",
@@ -573,9 +629,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "0eaebacc:2742",
     "e104d431:1538",
     "03ec74a5:1587",
-    "3a86091f:2520",
-    "42aad7fb:2524",
-    "fe0c4e7e:2524",
+    "e337facc:2402",
+    "c5157d72:2402",
+    "185e90af:2402",
     "1925ffbf:2156",
     "da0e1b9a:2160",
     "014ba6c5:2160",
@@ -585,14 +641,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "00709a61:1598",
     "03c62676:1598",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   deep: [
-    "a5c476d8:1686",
+    "4507cff8:1594",
     "f9efc659:1958",
-    "e595b4e5:2713",
-    "556bb64c:1674",
-    "31113c51:1392",
+    "b723b3ca:2591",
+    "ab47ec60:1552",
+    "f2db6979:1300",
     "f49d3ec9:2208",
     "22f2c88d:2266",
     "fe7c3241:2148",
@@ -602,9 +658,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "7fb4732e:2753",
     "33044e82:1521",
     "737ef434:1592",
-    "704e6f1d:2497",
-    "1b6e7d51:2526",
-    "71ce1f58:2526",
+    "adecbff6:2392",
+    "ee83a7ec:2404",
+    "044cc3b5:2404",
     "4135db89:2152",
     "396a8440:2160",
     "014ba6c5:2160",
@@ -614,14 +670,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "1b14cfe3:1613",
     "5d995ac2:1613",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   shallow: [
-    "5a3f67be:1685",
+    "621871de:1593",
     "4526b5f3:1990",
-    "ce9ae6ba:2670",
-    "0d750fe9:1684",
-    "3d1c4378:1386",
+    "897d2852:2543",
+    "c4b57e12:1557",
+    "742ab914:1294",
     "cced6c4a:2174",
     "1b774b57:2239",
     "a6362e8b:2130",
@@ -631,9 +687,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "80091626:2719",
     "d261425b:1517",
     "7ecc36e8:1569",
-    "2d08104e:2525",
-    "6ade3212:2525",
-    "e68b2b8d:2525",
+    "8ec8a391:2403",
+    "cca9e711:2403",
+    "aa7169d6:2403",
     "d4a54b36:2160",
     "396a8440:2160",
     "014ba6c5:2160",
@@ -643,14 +699,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "2236541a:1605",
     "cc8103fb:1605",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   zero: [
-    "3e315efa:1685",
+    "5492821a:1593",
     "c68f2f09:1958",
-    "c309c3a8:2706",
-    "cc03e973:1666",
-    "3d1c4378:1386",
+    "7371a054:2579",
+    "47465332:1543",
+    "742ab914:1294",
     "39bcf702:2170",
     "b8532764:2260",
     "9b04fcf9:2169",
@@ -660,9 +716,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "8f7fd4ba:2741",
     "2b2f14d7:1516",
     "7d00a2c0:1566",
-    "71d06184:2524",
-    "42aad7fb:2524",
-    "fe0c4e7e:2524",
+    "519a3029:2402",
+    "c5157d72:2402",
+    "185e90af:2402",
     "dce86dd3:2160",
     "da0e1b9a:2160",
     "014ba6c5:2160",
@@ -672,14 +728,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "39359635:1613",
     "0e98c138:1613",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   negative: [
-    "3e315efa:1685",
+    "5492821a:1593",
     "efa86c07:1958",
-    "c309c3a8:2706",
-    "cc03e973:1666",
-    "3d1c4378:1386",
+    "7371a054:2579",
+    "47465332:1543",
+    "742ab914:1294",
     "14919e07:2207",
     "ff84d38e:2243",
     "9b04fcf9:2169",
@@ -689,9 +745,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "8f7fd4ba:2741",
     "89c42f3e:1527",
     "99290cac:1586",
-    "71d06184:2524",
-    "42aad7fb:2524",
-    "fe0c4e7e:2524",
+    "519a3029:2402",
+    "c5157d72:2402",
+    "185e90af:2402",
     "dce86dd3:2160",
     "da0e1b9a:2160",
     "014ba6c5:2160",
@@ -701,14 +757,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "39359635:1613",
     "0e98c138:1613",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   blank: [
-    "3e315efa:1685",
+    "5492821a:1593",
     "2c373e37:1955",
-    "c309c3a8:2706",
-    "cc03e973:1666",
-    "3d1c4378:1386",
+    "7371a054:2579",
+    "47465332:1543",
+    "742ab914:1294",
     "0496c421:2202",
     "c89445cb:2261",
     "9b04fcf9:2169",
@@ -718,9 +774,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "8f7fd4ba:2741",
     "8eb2789d:1526",
     "2ffbc9d3:1586",
-    "71d06184:2524",
-    "42aad7fb:2524",
-    "fe0c4e7e:2524",
+    "519a3029:2402",
+    "c5157d72:2402",
+    "185e90af:2402",
     "dce86dd3:2160",
     "da0e1b9a:2160",
     "014ba6c5:2160",
@@ -730,14 +786,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "39359635:1613",
     "0e98c138:1613",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   huge: [
-    "e4c9bc06:1992",
+    "2468e1a6:1900",
     "79f9d85a:2556",
-    "a83fae42:2727",
-    "85084e28:1701",
-    "b334bef9:1397",
+    "401518fd:2605",
+    "4589aa37:1574",
+    "13492c37:1305",
     "a6adb022:2221",
     "7a7b3888:2267",
     "7520c942:2197",
@@ -747,9 +803,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "af45c9d5:2730",
     "01af025a:1549",
     "a656bac6:1620",
-    "75b26533:2506",
-    "1543896c:2506",
-    "ef071d78:2522",
+    "b52cafdd:2389",
+    "2986e608:2389",
+    "8ef43889:2400",
     "d24ff066:2178",
     "5e057cf3:2178",
     "014ba6c5:2160",
@@ -759,14 +815,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "616bfacf:1606",
     "febc9bb4:1606",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   tiny: [
-    "375ef8c9:1685",
+    "a0bc1ce9:1593",
     "9faeddcd:1993",
-    "70f02a3d:2711",
-    "9f58a645:1648",
-    "f983bd2d:1406",
+    "ae64ccb5:2586",
+    "782f18fb:1523",
+    "c6012200:1303",
     "776ab90f:2175",
     "3ac9d01e:2239",
     "30e3d57f:2128",
@@ -776,9 +832,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "6afd7623:2701",
     "2b2f14d7:1516",
     "7d00a2c0:1566",
-    "22ef50d6:2524",
-    "f3ba3d63:2525",
-    "dcbd67dc:2525",
+    "f6a5a5eb:2402",
+    "6976c060:2403",
+    "f54cd727:2403",
     "4857a978:2159",
     "396a8440:2160",
     "014ba6c5:2160",
@@ -788,14 +844,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "5f10f2c6:1605",
     "0021b4c3:1605",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   edge: [
-    "3e315efa:1685",
+    "5492821a:1593",
     "ad948a5c:1957",
-    "67c8a4fd:2707",
-    "6f8268f4:1666",
-    "3d1c4378:1386",
+    "c44d3b3b:2583",
+    "e32573c9:1543",
+    "742ab914:1294",
     "b12fc104:2206",
     "a3226375:2267",
     "830043d3:2183",
@@ -805,9 +861,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "3160a303:2721",
     "fe760a91:1534",
     "53dc53c4:1601",
-    "ecfd0e63:2518",
-    "6380c74b:2514",
-    "fe0c4e7e:2524",
+    "9e1131e2:2396",
+    "46d417f0:2396",
+    "185e90af:2402",
     "0254620f:2162",
     "434a521a:2162",
     "014ba6c5:2160",
@@ -817,14 +873,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "a48a9325:1599",
     "de410598:1599",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   kmh: [
-    "3e315efa:1685",
+    "5492821a:1593",
     "1bf7fdcb:1960",
-    "ea4a4e45:2707",
-    "cc03e973:1666",
-    "3d1c4378:1386",
+    "eeb7b797:2580",
+    "47465332:1543",
+    "742ab914:1294",
     "0496c421:2202",
     "c89445cb:2261",
     "9b04fcf9:2169",
@@ -834,9 +890,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "0eaebacc:2742",
     "8eb2789d:1526",
     "2ffbc9d3:1586",
-    "3a86091f:2520",
-    "42aad7fb:2524",
-    "fe0c4e7e:2524",
+    "e337facc:2402",
+    "c5157d72:2402",
+    "185e90af:2402",
     "502b8376:2160",
     "396a8440:2160",
     "014ba6c5:2160",
@@ -846,14 +902,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "00709a61:1598",
     "03c62676:1598",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   center: [
-    "3e315efa:1685",
+    "5492821a:1593",
     "ad948a5c:1957",
-    "ea4a4e45:2707",
-    "cc03e973:1666",
-    "3d1c4378:1386",
+    "eeb7b797:2580",
+    "47465332:1543",
+    "742ab914:1294",
     "0496c421:2202",
     "c89445cb:2261",
     "9b04fcf9:2169",
@@ -863,9 +919,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "0eaebacc:2742",
     "8eb2789d:1526",
     "2ffbc9d3:1586",
-    "3a86091f:2520",
-    "42aad7fb:2524",
-    "fe0c4e7e:2524",
+    "e337facc:2402",
+    "c5157d72:2402",
+    "185e90af:2402",
     "502b8376:2160",
     "396a8440:2160",
     "014ba6c5:2160",
@@ -875,14 +931,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "a03c9dc7:1613",
     "a4f56262:1613",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   "no-align": [
-    "3e315efa:1685",
+    "5492821a:1593",
     "ad948a5c:1957",
-    "ea4a4e45:2707",
-    "cc03e973:1666",
-    "3d1c4378:1386",
+    "eeb7b797:2580",
+    "47465332:1543",
+    "742ab914:1294",
     "0496c421:2202",
     "c89445cb:2261",
     "9b04fcf9:2169",
@@ -892,9 +948,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "0eaebacc:2742",
     "8eb2789d:1526",
     "2ffbc9d3:1586",
-    "3a86091f:2520",
-    "42aad7fb:2524",
-    "fe0c4e7e:2524",
+    "e337facc:2402",
+    "c5157d72:2402",
+    "185e90af:2402",
     "502b8376:2160",
     "396a8440:2160",
     "014ba6c5:2160",
@@ -904,14 +960,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "00709a61:1598",
     "03c62676:1598",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
   "decimals-sv": [
-    "42bcaa7f:1684",
+    "c3c1bb1f:1592",
     "e8ac350b:1957",
-    "4f6c019f:2718",
-    "dfe606cd:1666",
-    "f131d632:1386",
+    "ac7ab7e3:2590",
+    "21fd76e0:1543",
+    "df4d4a8e:1294",
     "b33c7321:2191",
     "8c6cfbeb:2264",
     "85c31fb3:2164",
@@ -921,9 +977,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "de31b1a6:2741",
     "2d804d42:1523",
     "5bfadb7d:1586",
-    "4b8db20c:2524",
-    "10cde6f7:2524",
-    "e77756fe:2524",
+    "9d8a2541:2402",
+    "594a1332:2402",
+    "a7b881eb:2402",
     "3ce808e7:2168",
     "48c5bec4:2168",
     "dda4cca3:2164",
@@ -933,14 +989,14 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "047ff254:1614",
     "4e8f3f2f:1617",
     "77074ba4:4",
-    "3efe57b2:2012",
+    "ad1d89ff:1918",
   ],
   text: [
-    "3e315efa:1685",
+    "5492821a:1593",
     "0c913b10:1958",
-    "4202140b:2709",
-    "cc03e973:1666",
-    "3d1c4378:1386",
+    "8e711d15:2582",
+    "47465332:1543",
+    "742ab914:1294",
     "0496c421:2202",
     "c89445cb:2261",
     "9b04fcf9:2169",
@@ -950,9 +1006,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "0eaebacc:2742",
     "8eb2789d:1526",
     "2ffbc9d3:1586",
-    "3a86091f:2520",
-    "42aad7fb:2524",
-    "fe0c4e7e:2524",
+    "e337facc:2402",
+    "c5157d72:2402",
+    "185e90af:2402",
     "502b8376:2160",
     "396a8440:2160",
     "014ba6c5:2160",
@@ -962,7 +1018,7 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
     "00709a61:1598",
     "03c62676:1598",
     "77074ba4:4",
-    "daa88fa0:2012",
+    "5b2ac57d:1918",
   ],
 };
 
@@ -972,25 +1028,25 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
  * button as nothing), by set.
  */
 const FIGURES: Readonly<Record<string, string>> = {
-  base: "bc3ed4c7:248891",
-  "base-sv": "fd3765ff:248891",
-  hb3: "2d09547a:249184",
-  second: "dd95f744:249194",
-  other: "ead450bb:249267",
-  lvs34: "5485f8a3:248951",
-  deep: "131f57b0:248807",
-  shallow: "a1c35e43:248577",
-  zero: "4a5f8cd4:249007",
-  negative: "4a5f8cd4:249007",
-  blank: "4a5f8cd4:249007",
-  huge: "a400edfb:248643",
-  tiny: "df75e21b:248373",
-  edge: "7983d8ea:248887",
-  kmh: "bc3ed4c7:248891",
-  center: "4c7a0df7:249061",
-  "no-align": "bc3ed4c7:248891",
-  "decimals-sv": "bd472c6c:249480",
-  text: "bc3ed4c7:248891",
+  base: "7e043c7c:242819",
+  "base-sv": "abc71bf8:242819",
+  hb3: "631abdeb:243146",
+  second: "cac10ad9:243156",
+  other: "cf2d4ebc:243195",
+  lvs34: "cd1d094c:242879",
+  deep: "c2d6d5c1:242818",
+  shallow: "83d188d0:242505",
+  zero: "efd44383:242935",
+  negative: "efd44383:242935",
+  blank: "efd44383:242935",
+  huge: "c02398b1:242654",
+  tiny: "2a686048:242334",
+  edge: "72770d62:242865",
+  kmh: "7e043c7c:242819",
+  center: "a6aa7204:242989",
+  "no-align": "7e043c7c:242819",
+  "decimals-sv": "b8022d03:243390",
+  text: "7e043c7c:242819",
 };
 
 /** The topics, in the order the earlier page lists them (line 1601). */
@@ -1322,7 +1378,7 @@ describe("the picture of a topic, from the fields of Settings (the handler of th
 
   it("writes the picture of the depth as the earlier page did", () => {
     expect(helpPicture("dep", "dep", base)).toBe(
-      '<svg class="fig" viewBox="0 0 340 196" role="img"><line x1="4.0" y1="22.0" x2="336.0" y2="22.0" stroke="var(--water)" stroke-width="1.4"/><text x="334.0" y="18.0" text-anchor="end" font-size="11" fill="var(--muted)">surface</text><path d="M 116 14 L 174 14 L 186 8 L 180 25 L 116 25 Z" fill="var(--fg)" fill-opacity="0.8"/><circle cx="150" cy="30" r="3.5" fill="var(--fg)"/><rect x="4" y="170" width="332" height="8" fill="var(--ground)"/><line x1="4.0" y1="170.0" x2="336.0" y2="170.0" stroke="var(--muted)" stroke-width="1.2"/><text x="334.0" y="190.0" text-anchor="end" font-size="11" fill="var(--muted)">bottom</text><line x1="210.0" y1="30.0" x2="210.0" y2="170.0" stroke="var(--accent)" stroke-width="1.6"/><polygon points="210,30 207.6634899461481,35.52636596401731 212.3365100538519,35.52636596401731" fill="var(--accent)"/><polygon points="210,170 212.3365100538519,164.47363403598268 207.6634899461481,164.47363403598268" fill="var(--accent)"/><text x="236.0" y="104.0" text-anchor="middle" font-size="12" font-weight="600" fill="var(--accent)">10.0 m</text><line x1="150.0" y1="30.0" x2="210.0" y2="30.0" stroke="var(--muted)" stroke-width="0.8" stroke-dasharray="2 3"/><text x="158.0" y="46.0" text-anchor="start" font-size="11" fill="var(--muted)">transducer face</text></svg>',
+      '<svg class="fig" viewBox="0 0 340 196" role="img"><line x1="4.0" y1="22.0" x2="336.0" y2="22.0" stroke="var(--water)" stroke-width="1.4"/><text x="334.0" y="18.0" text-anchor="end" font-size="11" fill="var(--muted)">surface</text><path d="M 116 14 L 174 14 L 186 8 L 180 25 L 116 25 Z" fill="var(--fg)" fill-opacity="0.8"/><circle cx="150" cy="30" r="3.5" fill="var(--fg)"/><rect x="4" y="170" width="332" height="8" fill="var(--ground)"/><line x1="4.0" y1="170.0" x2="336.0" y2="170.0" stroke="var(--muted)" stroke-width="1.2"/><text x="334.0" y="190.0" text-anchor="end" font-size="11" fill="var(--muted)">bottom</text><line x1="210.0" y1="30.0" x2="210.0" y2="170.0" stroke="var(--accent)" stroke-width="1.6"/><polygon points="210.0,30.0 207.7,35.5 212.3,35.5" fill="var(--accent)"/><polygon points="210.0,170.0 212.3,164.5 207.7,164.5" fill="var(--accent)"/><text x="236.0" y="104.0" text-anchor="middle" font-size="12" font-weight="600" fill="var(--accent)">10.0 m</text><line x1="150.0" y1="30.0" x2="210.0" y2="30.0" stroke="var(--muted)" stroke-width="0.8" stroke-dasharray="2 3"/><text x="158.0" y="46.0" text-anchor="start" font-size="11" fill="var(--muted)">transducer face</text></svg>',
     );
   });
 
@@ -1330,6 +1386,30 @@ describe("the picture of a topic, from the fields of Settings (the handler of th
     expect(helpPicture("sog", "sog", base)).toBe(
       '<svg class="fig" viewBox="0 0 340 124" role="img"><text x="8.0" y="16.0" text-anchor="start" font-size="11" fill="var(--muted)">seen from above, one mark per second</text><circle cx="20.0" cy="60" r="3" fill="var(--accent)"/><text x="20.0" y="82.0" text-anchor="middle" font-size="10" font-family="var(--font-data)" fill="var(--muted)">0 s</text><circle cx="80.0" cy="60" r="3" fill="var(--accent)"/><text x="80.0" y="82.0" text-anchor="middle" font-size="10" font-family="var(--font-data)" fill="var(--muted)">1 s</text><circle cx="140.0" cy="60" r="3" fill="var(--accent)"/><text x="140.0" y="82.0" text-anchor="middle" font-size="10" font-family="var(--font-data)" fill="var(--muted)">2 s</text><circle cx="200.0" cy="60" r="3" fill="var(--accent)"/><text x="200.0" y="82.0" text-anchor="middle" font-size="10" font-family="var(--font-data)" fill="var(--muted)">3 s</text><circle cx="260.0" cy="60" r="3" fill="var(--accent)"/><text x="260.0" y="82.0" text-anchor="middle" font-size="10" font-family="var(--font-data)" fill="var(--muted)">4 s</text><circle cx="320.0" cy="60" r="0" fill="var(--accent)"/><text x="320.0" y="82.0" text-anchor="middle" font-size="10" font-family="var(--font-data)" fill="var(--muted)">5 s</text><line x1="20.0" y1="60.0" x2="320.0" y2="60.0" stroke="var(--accent)" stroke-width="1" stroke-dasharray="3 3"/><path d="M 318 50 L 336 60 L 318 70 Z" fill="var(--fg)"/><text x="170.0" y="110.0" text-anchor="middle" font-size="12" fill="var(--fg)">2.0 kn = 1.03 m every second</text></svg>',
     );
+  });
+
+  it("writes the arrowheads of the dimension arrow of the depth to one decimal", () => {
+    const picture = helpPicture("dep", "dep", base) ?? "";
+    expect(picture).toContain(
+      '<polygon points="210.0,30.0 207.7,35.5 212.3,35.5" fill="var(--accent)"/>',
+    );
+    expect(picture).toContain(
+      '<polygon points="210.0,170.0 212.3,164.5 207.7,164.5" fill="var(--accent)"/>',
+    );
+  });
+
+  it("writes every point of every picture of the topics to one decimal", () => {
+    let seen = 0;
+    for (const id of IDS) {
+      const picture = helpPicture(helpKey(id), id, base) ?? "";
+      for (const list of picture.matchAll(/ points="([^"]*)"/g)) {
+        for (const number of (list[1] ?? "").split(/[ ,]/)) {
+          expect(number).toMatch(/^-?\d+\.\d$/);
+          seen += 1;
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(0);
   });
 
   it("has no picture for a key that is no topic", () => {
@@ -1400,6 +1480,24 @@ describe("the picture of a figure of the cards (the handler of the buttons of th
   const NOTE =
     "Drawn with this preset figure; everything else in the picture uses your current settings.";
 
+  // The earlier page set `a.sso`, `a.atw` and `a.att` to the figure as well (line 1748); the
+  // pictures of those three topics read the figure through `HOV` only (line 1600), so the number of
+  // Settings for the same field is of no use to them and the port does not set it.
+  it.each(["sso", "atw", "att"])(
+    "draws the picture of a figure of the topic %s with the figure, whatever Settings holds for that field",
+    (key) => {
+      const of = rows.filter((row) => row.helpKey === key);
+      expect(of.length).toBeGreaterThan(0);
+      const other = {
+        ...base,
+        settings: { ...base.settings, sso: 77, atw: 88, att: 99, atsb: 66 },
+      };
+      for (const row of of) {
+        expect(figureHelpView(other, row)).toEqual(figureHelpView(base, row));
+      }
+    },
+  );
+
   it("has no dialog for the figure without a button, the list of frequencies", () => {
     expect(figureHelpView(base, rows[0] as (typeof rows)[number])).toBeUndefined();
   });
@@ -1410,14 +1508,14 @@ describe("the picture of a figure of the cards (the handler of the buttons of th
       1,
       "2D cone width",
       "Lowrance Active Imaging HD 3-in-1 (Medium/High): 2D Medium CHIRP 83 kHz, cone width, 50°",
-      "1adc9b62:2105",
+      "e115e7dd:1987",
       "03345779:145",
     ],
     [
       2,
       "Maximum depth",
       "Lowrance Active Imaging HD 3-in-1 (Medium/High): 2D Medium CHIRP 83 kHz, max depth, 305 m",
-      "d6f3708f:1593",
+      "3b3e4192:1499",
       "301f617f:204",
     ],
     [
@@ -1431,7 +1529,7 @@ describe("the picture of a figure of the cards (the handler of the buttons of th
       10,
       "SideScan range per side",
       "Lowrance Active Imaging HD 3-in-1 (Medium/High): SideScan 455 kHz CHIRP, max range per side, 91 m",
-      "40b930e1:2272",
+      "98caefa5:2145",
       "4983b59b:218",
     ],
     [
@@ -1525,27 +1623,21 @@ describe("the picture of a figure of the cards (the handler of the buttons of th
 // ---------------------------------------------------------------------------
 
 /**
- * The rows of this describe were added after the module was written, when the
- * review of the PR found that the module read a key that is no topic, and a
- * name, differently from the earlier page. Their expected values were printed
- * by the earlier page's lines, run unchanged in Node against the stand-in
- * (`HELP[k]` on a plain object finds the properties every object has; a name
- * is written into the text of a picture as it is).
+ * A key that every object has (`constructor`, `toString`, `__proto__` ...) is no topic: the earlier
+ * page found it with `HELP[k]` on a plain object and gave it a button and a dialog (a title that is
+ * nothing, no picture, the word `undefined`); the page looks topics up among its own now.
  */
-describe("a key that every object has (HELP[k] on a plain object, lines 1738, 1746 and 1760)", () => {
+describe("a key that every object has is no topic", () => {
   const base = inputOf(fieldsOf("lowrance", "", "at2", {}), "en-US");
-  const NOTE_SETTING = "Drawn with your current settings.";
-  const NOTE_FIGURE =
-    "Drawn with this preset figure; everything else in the picture uses your current settings.";
   const INHERITED = ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"] as const;
   const [row1] = dataRows({
     local: { "img-p": "lowrance", "img-s": "", "live-p": "at2" },
     fmt: createFormatter("en-US"),
   }).slice(1);
 
-  it.each(INHERITED)("counts %s as a topic, as the earlier page does", (id) => {
+  it.each(INHERITED)('has no "?" button for the field %s', (id) => {
     expect(helpKey(id)).toBe(id);
-    expect(hasHelp(id)).toBe(true);
+    expect(hasHelp(id)).toBe(false);
   });
 
   it("does not add them to the list of the topics", () => {
@@ -1553,46 +1645,21 @@ describe("a key that every object has (HELP[k] on a plain object, lines 1738, 17
     for (const id of INHERITED) expect(HELP_KEYS).not.toContain(id);
   });
 
-  it.each(INHERITED)("writes for the button of %s an empty title and picture", (id) => {
-    // The earlier page: the title is `undefined` (`textContent` writes nothing), `H.d` is no
-    // function so the `try` catches and writes nothing, `H.x` is `undefined` (`innerHTML` writes
-    // the word), the line under the title is empty and hidden.
-    expect(settingHelpView(base, id, "  Label ")).toEqual({
-      "help-h": { text: "" },
-      "help-sub": { text: "", hidden: true },
-      "help-fig": { html: "" },
-      "help-x": { html: "undefined" },
-      "help-note": { text: NOTE_SETTING },
-    });
+  it.each(INHERITED)("opens no dialog for the button of %s in Settings", (id) => {
+    expect(settingHelpView(base, id, "  Label ")).toBeUndefined();
   });
 
-  it.each(["constructor", "__proto__"])(
-    "writes for a figure whose topic is %s the same, with the line of the figure",
-    (hk) => {
-      if (row1 === undefined) throw new Error("no row");
-      const row = {
-        ...row1,
-        who: "W&<",
-        name: "Nm",
-        val: "5°",
-        helpKey: hk,
-        helpValue: 5,
-      };
-      expect(figureHelpView(base, row)).toEqual({
-        "help-h": { text: "" },
-        "help-sub": { text: "W&<: Nm, 5°", hidden: false },
-        "help-fig": { html: "" },
-        "help-x": { html: "undefined" },
-        "help-note": { text: NOTE_FIGURE },
-      });
-    },
-  );
+  it.each(INHERITED)("opens no dialog for a figure whose topic is %s", (hk) => {
+    if (row1 === undefined) throw new Error("no row");
+    const row = { ...row1, who: "W&<", name: "Nm", val: "5°", helpKey: hk, helpValue: 5 };
+    expect(figureHelpView(base, row)).toBeUndefined();
+  });
 
-  it("has no title and no explanation for them, and writes no picture", () => {
+  it("has no title, no explanation and no picture for them", () => {
     for (const id of INHERITED) {
       expect(helpTitle(id, base.names)).toBeUndefined();
       expect(helpExplanation(id, base.names)).toBeUndefined();
-      expect(helpPicture(id, id, base)).toBe("");
+      expect(helpPicture(id, id, base)).toBeUndefined();
     }
   });
 
@@ -1601,18 +1668,38 @@ describe("a key that every object has (HELP[k] on a plain object, lines 1738, 17
     expect(hasHelp("constructor1")).toBe(false);
     expect(helpPicture("nothing", "nothing", base)).toBeUndefined();
   });
+
+  it.each(INHERITED)(
+    "draws a field named %s with the number of Settings, not with a property of the override",
+    (id) => {
+      // The override holds the figure of the topic `cone` only; a field whose own topic is none
+      // finds nothing there, though every object has a property of that name.
+      const withOverride = helpPicture("cone", id, base, { key: "cone", value: 50 });
+      expect(withOverride).toBe(helpPicture("cone", id, base));
+    },
+  );
+
+  it("still draws a field with the figure of the override of its topic", () => {
+    expect(helpPicture("cone", "cone0", base, { key: "cone", value: 33 })).not.toBe(
+      helpPicture("cone", "cone0", base),
+    );
+  });
 });
 
 describe("a transducer's name in the text of a picture (lines 1642, 1661 and 1722)", () => {
   const base = inputOf(fieldsOf("lowrance", "", "at2", {}), "en-US");
   const odd = { ...base, names: { ...base.names, flat: 'F<b>&"' } };
 
-  // The earlier page writes the name into the `text` of the picture as it is, with no escape.
+  // The earlier page writes the name into the `text` of the picture with no escape; the page now
+  // writes it as a text, as it writes it in the explanation (the decision of 2026-12-02).
   it.each([
-    ["atsb", 'from the side, F<b>&" aimed ahead</text>'],
-    ["at-n", 'from above, F<b>&" view, boat heading up</text>'],
-    ["atw", 'the fan face-on (in Forward it stands on edge, in F<b>&" it lies flat)</text>'],
-  ])("writes it unescaped into the picture of %s", (id, text) => {
+    ["atsb", 'from the side, F&lt;b&gt;&amp;" aimed ahead</text>'],
+    ["at-n", 'from above, F&lt;b&gt;&amp;" view, boat heading up</text>'],
+    [
+      "atw",
+      'the fan face-on (in Forward it stands on edge, in F&lt;b&gt;&amp;" it lies flat)</text>',
+    ],
+  ])("writes it escaped into the picture of %s", (id, text) => {
     expect(helpPicture(id, id, odd)).toContain(`fill="var(--muted)">${text}`);
   });
 
@@ -1634,17 +1721,17 @@ describe("a number typed into a field, in the pictures (the order of the arithme
   // [the set, the field, the text typed, the unit of the speed, the field whose picture, the digest]
   const ROWS: readonly (readonly [string, string, string, string, string, string])[] = [
     ["base", "sog", "0.21", "kn", "sog", "b880d898:1525"],
-    ["base", "dep", "0.9", "kn", "cone0", "5e09779c:2106"],
+    ["base", "dep", "0.9", "kn", "cone0", "41b29c35:1988"],
     ["base", "dep", "0.9", "kn", "dst", "43f7d39f:1638"],
     ["base", "sog", "0.09", "kn", "sog", "31e1343d:1516"],
-    ["base", "atr", "3.53", "kn", "atr", "5f8e7915:1368"],
+    ["base", "atr", "3.53", "kn", "atr", "b00a1f7a:1245"],
     ["base", "sog", "0.7", "kn", "sog", "89ed23bd:1518"],
-    ["base", "atr", "39.5", "kn", "atr", "519f5394:1369"],
-    ["base", "zt", "0.63", "kn", "zt", "a87ace9a:1021"],
-    ["deep", "cone0", "180", "kn", "cone0", "83991860:3112"],
-    ["base", "ssr", "0.1", "kn", "ssr", "1fd9dcf7:2279"],
+    ["base", "atr", "39.5", "kn", "atr", "808173e5:1246"],
+    ["base", "zt", "0.63", "kn", "zt", "122d974c:927"],
+    ["deep", "cone0", "180", "kn", "cone0", "a7d21faf:3080"],
+    ["base", "ssr", "0.1", "kn", "ssr", "0fe7ece3:2152"],
     ["base", "dep", "107.3", "kn", "down0", "656808bf:1733"],
-    ["base", "sso", "2.5", "kn", "ssr", "866be584:2231"],
+    ["base", "sso", "2.5", "kn", "ssr", "6ddfa9e9:2105"],
     ["base", "sog", "0.27", "kn", "sog", "b972734d:1527"],
     ["base", "sog", "1.4", "kn", "sog", "ac490259:1517"],
     ["base", "sog", "2.7", "kn", "sog", "f3c601c1:1517"],
@@ -1655,22 +1742,22 @@ describe("a number typed into a field, in the pictures (the order of the arithme
     ["base", "sog", "2.2", "kmh", "sog", "33063ebc:1519"],
     ["base", "sog", "4.4", "kmh", "sog", "23441970:1519"],
     ["base", "sog", "5.9", "kmh", "sog", "03b85d1e:1519"],
-    ["base", "ssr", "10.5", "kn", "ssr", "b0efabaa:2279"],
-    ["base", "ssr", "1.1", "kn", "ssr", "a98dbc5f:2233"],
-    ["base", "ssr", "1.2", "kn", "ssr", "7b8792c0:2233"],
-    ["base", "ssr", "1.6", "kn", "ssr", "f7a0b3e9:2278"],
-    ["base", "ssr", "1.7", "kn", "ssr", "e2010785:2233"],
-    ["base", "ssr", "1.8", "kn", "ssr", "ff919bbe:2233"],
-    ["base", "atr", "55", "kn", "atr", "ef1b038f:1369"],
-    ["base", "atr", "110", "kn", "atr", "3e75c5c5:1370"],
-    ["base", "atr", "123", "kn", "atr", "291c6cb3:1370"],
-    ["base", "atr", "27.5", "kn", "atr", "6fb47b19:1369"],
-    ["base", "atr", "1.8", "kn", "atr", "57b05082:1368"],
-    ["base", "atr", "3.6", "kn", "atr", "322dd89e:1368"],
-    ["base", "atr", "6.3", "kn", "atr", "16eee59a:1368"],
-    ["base", "atr", "56.1", "kn", "atr", "63d78691:1369"],
-    ["base", "atr", "106.3", "kn", "atr", "1400fa27:1370"],
-    ["base", "atr", "112.2", "kn", "atr", "9ab6eaf5:1370"],
+    ["base", "ssr", "10.5", "kn", "ssr", "183d86ae:2152"],
+    ["base", "ssr", "1.1", "kn", "ssr", "415e70e1:2106"],
+    ["base", "ssr", "1.2", "kn", "ssr", "8763bd46:2106"],
+    ["base", "ssr", "1.6", "kn", "ssr", "c71ba445:2151"],
+    ["base", "ssr", "1.7", "kn", "ssr", "2f434fb3:2106"],
+    ["base", "ssr", "1.8", "kn", "ssr", "0eb4d418:2106"],
+    ["base", "atr", "55", "kn", "atr", "0f00de22:1246"],
+    ["base", "atr", "110", "kn", "atr", "2e5f8992:1247"],
+    ["base", "atr", "123", "kn", "atr", "96408da8:1247"],
+    ["base", "atr", "27.5", "kn", "atr", "0b1b7a44:1246"],
+    ["base", "atr", "1.8", "kn", "atr", "06a2a45d:1245"],
+    ["base", "atr", "3.6", "kn", "atr", "72b82911:1245"],
+    ["base", "atr", "6.3", "kn", "atr", "5ca7ee9d:1245"],
+    ["base", "atr", "56.1", "kn", "atr", "c045cff4:1246"],
+    ["base", "atr", "106.3", "kn", "atr", "09a931c0:1247"],
+    ["base", "atr", "112.2", "kn", "atr", "18a5bdc2:1247"],
     ["base", "dep", "55", "kn", "dst", "43f7d39f:1638"],
     ["base", "dep", "110", "kn", "dst", "43f7d39f:1638"],
     ["base", "dep", "123", "kn", "dst", "43f7d39f:1638"],
@@ -1719,17 +1806,17 @@ describe("two numbers typed into two fields, in the pictures (the order of the a
   ])[] = [
     [{ sog: "57.2" }, "kn", "inner", "sog", "b23f347f:1519"],
     [{ side0: "81.4", side1: "6.66" }, "kn", "center", "sso", "00b4f970:1578"],
-    [{ atr: "154.78", atw: "171.9" }, "kmh", "center", "atr", "a9c88a55:1370"],
-    [{ cone0: "15.6", dep: "93.3" }, "kn", "inner", "cone0", "f7ee7044:2110"],
+    [{ atr: "154.78", atw: "171.9" }, "kmh", "center", "atr", "852096d2:1247"],
+    [{ cone0: "15.6", dep: "93.3" }, "kn", "inner", "cone0", "88161535:1988"],
     [{ sog: "0.27" }, "kn", "inner", "sog", "b972734d:1527"],
     [{ side0: "19.3", side1: "60.9" }, "kn", "inner", "side0", "2d9b1681:1320"],
     [{ side0: "27.8", side1: "31.69" }, "kmh", "center", "side0", "8bce61a2:1278"],
-    [{ atr: "41.3", atfa: "-54" }, "kmh", "center", "atr", "0102a597:1369"],
+    [{ atr: "41.3", atfa: "-54" }, "kmh", "center", "atr", "ce77764e:1246"],
     [{ att: "3.37", atsb: "1.5" }, "kmh", "inner", "atsb", "aa6a90e5:1715"],
     [{ att: "15.26", atsb: "-6.7" }, "kn", "center", "atsb", "0041927d:1720"],
-    [{ atr: "232.7", atw: "92.2" }, "kn", "inner", "atr", "d6f4b6d9:1370"],
+    [{ atr: "232.7", atw: "92.2" }, "kn", "inner", "atr", "af88f012:1247"],
     [{ side0: "59.6", sso: "27.08" }, "kmh", "inner", "sso", "caec3747:1581"],
-    [{ atr: "259.81", atfa: "-86.5" }, "kmh", "center", "atr", "4d6c5a73:1385"],
+    [{ atr: "259.81", atfa: "-86.5" }, "kmh", "center", "atr", "c87496c4:1262"],
     [{ atw: "97.75" }, "kn", "center", "at-n", "9d105f7e:1834"],
     [{ side0: "1.3", side1: "1.1" }, "kn", "inner", "side1", "bd685c18:1260"],
     [{ side0: "1.3", side1: "1.1" }, "kn", "inner", "side0", "8bbd7f28:1260"],
@@ -1738,6 +1825,11 @@ describe("two numbers typed into two fields, in the pictures (the order of the a
     [{ atsb: "1.3", att: "1.0" }, "kn", "inner", "atsb", "b68f698b:1715"],
     [{ atsb: "2.2", att: "1.0" }, "kn", "inner", "atsb", "ac26423d:1715"],
     [{ side0: "0.6", side1: "1.05" }, "kn", "center", "sso", "4f1616e7:1556"],
+    // A cone of 180 degrees has a half-width of tan(90 degrees), about 1.6e16, where a product
+    // of two numbers is rounded to a multiple of 2: the picture shows the order of `2 * H * tan`
+    // and of `H * sc` (the depth of the fan) for a depth of 0.9, and for none of the depths the
+    // rows above type with it. Found by a sweep of 3,284,400 pictures of one typed number.
+    [{ cone0: "180", dep: "0.9" }, "kn", "inner", "cone0", "352055c6:3078"],
   ];
 
   it.each(ROWS)(
@@ -1852,5 +1944,289 @@ describe("against the recorded page: the '?' buttons of Settings", () => {
       }
     }
     expect(labels).toBe(4100);
+  });
+});
+
+describe("the picture of the speed with no data from a provider", () => {
+  const fields = fieldsOf("lowrance", "", "at2", {});
+  const typed = inputOf(fields, "en-US");
+  const text = (picture: string | undefined): string =>
+    (picture ?? "")
+      .replace(/<[^>]*>/g, "|")
+      .split("|")
+      .filter(Boolean)
+      .join(" ");
+
+  it("says No data for the speed, with the example it draws, and never a dash or the old value", () => {
+    // A speed with no data reaches Settings as an empty field, so the picture draws its example of 1 m/s.
+    const empty = inputOf({ ...fields, sog: "" }, "en-US");
+    const nodata = { ...empty, sources: { depth: "settings", sog: "nodata" } } as const;
+    const said = text(helpPicture("sog", "sog", nodata));
+    expect(said).toContain("No data; the picture shows 1.00 m every second");
+    expect(said).not.toContain("kn =");
+  });
+
+  it("keeps today's text for a live speed, a typed one, and a call without sources", () => {
+    const line = "2.0 kn = 1.03 m every second";
+    expect(text(helpPicture("sog", "sog", typed))).toContain(line);
+    const live = { ...typed, sources: { depth: "settings", sog: "live" } } as const;
+    expect(text(helpPicture("sog", "sog", live))).toContain(line);
+    const same = { ...typed, sources: { depth: "settings", sog: "settings" } } as const;
+    expect(text(helpPicture("sog", "sog", same))).toContain(line);
+  });
+});
+
+/**
+ * What the dialog writes for a topic, for every input a caller can pass. The dialog looks the topic
+ * up first and refuses a key that is none, so its title, its explanation and its picture are
+ * written only for one of the eighteen, and no picture of them throws: the rows below pin both, so
+ * that the code that once wrote an empty title, the word `undefined` or an empty picture for a key
+ * that is no topic, or for a picture that threw, is not there to keep.
+ */
+describe("the dialog of a topic, for every input a caller can pass", () => {
+  // The titles of the eighteen topics for the Lowrance preset with the live sonar at2.
+  const TITLES = [
+    "Depth under the transducer",
+    "Speed over ground",
+    "SideScan range per side",
+    "Live sonar range",
+    "Live sonar transducer below the surface",
+    "Scout beam center, below horizontal",
+    "Forward fan center, below horizontal",
+    "One or two live sonar transducers",
+    "Maximum depth",
+    "2D cone width",
+    "DownScan fan width, side to side",
+    "DownScan fan thickness, front to back",
+    "SideScan fan width",
+    "Upper edge of the widest SideScan fan",
+    "SideScan fan thickness, front to back",
+    "How the narrower fans are aimed",
+    "Live sonar fan width",
+    "Live sonar slice thickness",
+  ] as const;
+  const FIELD_OF: Readonly<Record<string, string>> = {
+    cone: "cone0",
+    down: "down0",
+    side: "side0",
+  };
+  const fieldOf = (key: string): string => FIELD_OF[key] ?? key;
+  const base = inputOf(fieldsOf("lowrance", "", "at2", {}), "en-US");
+  const first = dataRows({
+    local: { "img-p": "lowrance", "img-s": "", "live-p": "at2" },
+    fmt: createFormatter("en-US"),
+  })[1];
+  const isPicture = (p: string | undefined): boolean =>
+    typeof p === "string" &&
+    p.startsWith('<svg class="fig" viewBox="0 0 340 ') &&
+    p.endsWith("</svg>");
+
+  it("has a title for each of the eighteen topics", () => {
+    expect(TITLES).toHaveLength(TOPICS.length);
+  });
+
+  it.each(TOPICS.map((key, i) => [key, TITLES[i]] as const))(
+    "%s: the dialog of the button in Settings holds the title, the explanation and the picture of the topic",
+    (key, title) => {
+      const view = settingHelpView(base, fieldOf(key), "Label");
+      expect(view?.["help-h"]).toEqual({ text: title });
+      const explanation = view?.["help-x"]?.html;
+      expect(explanation).toBe(helpExplanation(key, base.names));
+      expect(explanation).not.toBe("");
+      expect(explanation).not.toBe("undefined");
+      expect(isPicture(view?.["help-fig"]?.html)).toBe(true);
+      expect(view?.["help-fig"]?.html).toBe(helpPicture(key, fieldOf(key), base));
+    },
+  );
+
+  it.each(TOPICS.map((key, i) => [key, TITLES[i]] as const))(
+    "%s: the dialog of the button of a figure holds the title, the explanation and the picture of the topic",
+    (key, title) => {
+      if (first === undefined) throw new Error("no row");
+      const row = { ...first, who: "W", name: "Nm", val: "5°", helpKey: key, helpValue: 5 };
+      const view = figureHelpView(base, row);
+      expect(view?.["help-h"]).toEqual({ text: title });
+      const explanation = view?.["help-x"]?.html;
+      expect(explanation).toBe(helpExplanation(key, base.names));
+      expect(explanation).not.toBe("");
+      expect(explanation).not.toBe("undefined");
+      expect(isPicture(view?.["help-fig"]?.html)).toBe(true);
+    },
+  );
+
+  it.each([
+    "",
+    "undefined",
+    "null",
+    "nothing",
+    "Dep",
+    "dep ",
+    "cone1x",
+    "constructor",
+    "__proto__",
+    "toString",
+    "hasOwnProperty",
+    "valueOf",
+  ])("refuses the name %j in every way a caller asks for a topic", (name) => {
+    if (first === undefined) throw new Error("no row");
+    expect(hasHelp(name)).toBe(false);
+    expect(helpTitle(name, base.names)).toBeUndefined();
+    expect(helpExplanation(name, base.names)).toBeUndefined();
+    expect(helpPicture(name, name, base)).toBeUndefined();
+    expect(helpPicture(name, name, base, { key: name, value: 5 })).toBeUndefined();
+    expect(settingHelpView(base, name, "Label")).toBeUndefined();
+    expect(figureHelpView(base, { ...first, helpKey: name, helpValue: 5 })).toBeUndefined();
+  });
+
+  it("refuses a figure that has no topic at all", () => {
+    if (first === undefined) throw new Error("no row");
+    expect(
+      figureHelpView(base, { ...first, helpKey: undefined, helpValue: undefined }),
+    ).toBeUndefined();
+    expect(figureHelpView(base, { ...first, helpKey: undefined, helpValue: 5 })).toBeUndefined();
+  });
+
+  describe("no picture of a topic throws, and each is drawn whole, for the numbers a field or a figure can hold", () => {
+    const NUMBERS = [
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      0,
+      -0,
+      -1,
+      5e-324,
+      1e-300,
+      1e300,
+      Number.MAX_VALUE,
+      3.7,
+    ] as const;
+    const FIELDS = [
+      "dep",
+      "sog",
+      "ssr",
+      "atr",
+      "zt",
+      "dst",
+      "sso",
+      "sst",
+      "atw",
+      "att",
+      "atsb",
+      "atfa",
+      "ms",
+      "swmax",
+    ] as const;
+    const listOf = (a: number) => [
+      { f: "x", a, def: a },
+      { f: "y", a, def: a },
+      { f: "z", a, def: a },
+    ];
+    const everything = (v: number) => ({
+      ...base.settings,
+      ...Object.fromEntries(FIELDS.map((f) => [f, v])),
+      cone: listOf(v),
+      down: listOf(v),
+      side: listOf(v),
+    });
+    // Every field of Settings alone at the number, all of them at it, and each unit of the speed.
+    const SETTINGS = [
+      ...NUMBERS.flatMap((v) => [
+        ...FIELDS.map((f) => ({ ...base.settings, [f]: v })),
+        everything(v),
+        { ...base.settings, cone: listOf(v), down: listOf(v), side: listOf(v) },
+      ]),
+      ...["kn", "mph", "km/h", "", "nope"].map((sogu) => ({ ...base.settings, sogu })),
+    ];
+    const FORMATTERS = [
+      createFormatter("en-US"),
+      createFormatter("sv-SE"),
+      createFormatter("en-US", "imperial"),
+    ];
+    const IDS_OF_TOPICS = [
+      ...TOPICS.map(fieldOf),
+      "cone7",
+      "down7",
+      "side7",
+      "cone99999999999999999999",
+    ];
+
+    it("draws the fields of Settings whole, with every number in every field", () => {
+      const bad: string[] = [];
+      let drawn = 0;
+      for (const settings of SETTINGS) {
+        for (const fmt of FORMATTERS) {
+          const input = { ...base, settings, fmt };
+          for (const id of IDS_OF_TOPICS) {
+            const key = helpKey(id);
+            try {
+              if (!isPicture(helpPicture(key, id, input))) bad.push(`${id}: not a picture`);
+              const view = settingHelpView(input, id, "Label");
+              if (!isPicture(view?.["help-fig"]?.html)) bad.push(`${id}: no picture in the dialog`);
+              if (!view?.["help-h"]?.text) bad.push(`${id}: no title in the dialog`);
+            } catch (error) {
+              bad.push(`${id}: ${String(error)}`);
+            }
+            drawn += 1;
+          }
+        }
+      }
+      expect(bad.slice(0, 5)).toEqual([]);
+      expect(drawn).toBe(SETTINGS.length * FORMATTERS.length * IDS_OF_TOPICS.length);
+    });
+
+    it("draws the figures of the cards whole, with every number as the figure", () => {
+      if (first === undefined) throw new Error("no row");
+      const bad: string[] = [];
+      let drawn = 0;
+      for (const value of [...NUMBERS, undefined]) {
+        for (const fmt of FORMATTERS) {
+          const input = { ...base, fmt };
+          for (const key of TOPICS) {
+            try {
+              const over = { key, value };
+              if (!isPicture(helpPicture(key, fieldOf(key), input, over))) {
+                bad.push(`${key}: not a picture`);
+              }
+              const row = { ...first, helpKey: key, helpValue: value };
+              const view = figureHelpView(input, row);
+              if (!isPicture(view?.["help-fig"]?.html))
+                bad.push(`${key}: no picture in the dialog`);
+              if (!view?.["help-h"]?.text) bad.push(`${key}: no title in the dialog`);
+            } catch (error) {
+              bad.push(`${key}: ${String(error)}`);
+            }
+            drawn += 1;
+          }
+        }
+      }
+      expect(bad.slice(0, 5)).toEqual([]);
+      expect(drawn).toBe((NUMBERS.length + 1) * FORMATTERS.length * TOPICS.length);
+    });
+
+    it("draws whole with any names, any choice of the aim and any state of the speed", () => {
+      const NAMES = [
+        { side: "", down: "", flat: "" },
+        { side: 'S<&"', down: "D d", flat: "F>&amp;" },
+        { side: "x".repeat(10000), down: "y", flat: "z" },
+      ];
+      const bad: string[] = [];
+      for (const names of NAMES) {
+        for (const ssalign of [undefined, "inner", "center", "other"]) {
+          for (const sog of ["settings", "live", "nodata"] as const) {
+            for (const id of IDS_OF_TOPICS) {
+              const input = { ...base, names, local: { ssalign }, sources: { sog } };
+              try {
+                const view = settingHelpView(input, id, "Label");
+                if (!isPicture(view?.["help-fig"]?.html)) bad.push(`${id}: no picture`);
+                if (typeof view?.["help-x"]?.html !== "string") bad.push(`${id}: no explanation`);
+              } catch (error) {
+                bad.push(`${id}: ${String(error)}`);
+              }
+            }
+          }
+        }
+      }
+      expect(bad.slice(0, 5)).toEqual([]);
+    });
   });
 });

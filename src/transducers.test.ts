@@ -6,7 +6,9 @@
  * The second part compares what the functions write with what the earlier page
  * wrote when it was recorded in a browser (`fixtures/legacy/`).
  */
+import { asEarlier } from "./earlier-wording";
 import { IMG, LIVE } from "./presets";
+import { parseSettings } from "./settings";
 import { LIVE_RATED } from "./sources";
 import {
   alignOf,
@@ -18,6 +20,7 @@ import {
   liveAnglesView,
   livePreset,
   liveView,
+  merged,
   nameFor,
   namesOf,
   namesView,
@@ -30,6 +33,29 @@ import {
 } from "./transducers";
 import type { Cone, ImagingPreset, Preset, SavedValue, SectionView, UiState } from "./types";
 
+// The earlier page named the two Other presets "Other (Garmin or anything else: enter your own)"
+// and "Other (enter your own)"; the real registry names them apart, and `presets.test.ts` pins
+// those names. The earlier note said Garmin does not list ClearVü or SideVü beam angles; the real
+// note says what Garmin publishes. The data below carries the earlier names and the earlier note.
+jest.mock("./sources", () => {
+  const real = jest.requireActual<typeof import("./sources")>("./sources");
+  return {
+    ...real,
+    IMG_RATED: {
+      ...real.IMG_RATED,
+      other: {
+        ...real.IMG_RATED.other,
+        label: "Other (Garmin or anything else: enter your own)",
+        note: "Example figures to replace with your transducer's. Garmin doesn't list ClearVü or SideVü beam angles on its product pages, as far as could be found.",
+      },
+    },
+    LIVE_RATED: {
+      ...real.LIVE_RATED,
+      other: { ...real.LIVE_RATED.other, label: "Other (enter your own)" },
+    },
+  };
+});
+
 /** FNV-1a, 32 bit, over the UTF-8 bytes, as eight hex digits (the digest of fixtures/README.md). */
 function fnv1a(text: string): string {
   let h = 0x811c9dc5;
@@ -39,8 +65,14 @@ function fnv1a(text: string): string {
   return h.toString(16).padStart(8, "0");
 }
 
-/** A text as the expected values hold it: its digest and its length. */
-const digest = (text: string): [string, number] => [fnv1a(text), text.length];
+/**
+ * A text of the page now as the expected values hold it, with three texts of the presets put back
+ * as the earlier page wrote them (`earlier-wording.ts`): its digest and its length.
+ */
+const digest = (page: string): [string, number] => {
+  const text = asEarlier(page);
+  return [fnv1a(text), text.length];
+};
 
 /** A value as the lines below hold it: nothing for one that is not there. */
 const shown = (v: number | string | undefined): string => (v === undefined ? "" : String(v));
@@ -83,6 +115,11 @@ const ANY_LIVE = [...LIVE_KEYS, "", "nope"];
 const HUMMINBIRD = ["hb_xm9hw", "hb_xm14hw", "hb_xm14cmsi", "hb_xnt9hw150", "hb_xm920"];
 const transducers: Readonly<Record<string, ImagingPreset>> = TRANSDUCERS;
 
+/** The closing sentence of the note of two transducers with no frequency in common, and of two with one. */
+const NOTE_ADDED = "Only the frequencies the second transducer adds are listed for it.";
+const NOTE_SHARED =
+  "Every frequency of the second transducer is listed for it, marked with its name. A frequency both transducers have is listed once for each, marked with the name of its transducer, with its own angle and range.";
+
 describe("TRANSDUCERS: the imaging presets as the page offers them", () => {
   it("gives each its brand and its short name", () => {
     expect(
@@ -112,7 +149,6 @@ describe("TRANSDUCERS: the imaging presets as the page offers them", () => {
         "edgeSrc",
         "fc",
         "fs",
-        "ec",
         "brand",
         "short",
       ]);
@@ -148,6 +184,9 @@ describe("primaryView: the list of imaging transducers", () => {
   });
 });
 
+/** The names that every object has: none is a key of the page's presets or of its names. */
+const INHERITED = ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"] as const;
+
 describe("primary: the chosen imaging transducer", () => {
   it.each(IMAGING_KEYS)("is the preset of the key %s", (key) => {
     expect(primary(key)).toBe(transducers[key]);
@@ -157,6 +196,15 @@ describe("primary: the chosen imaging transducer", () => {
     expect(primary("")).toBe(TRANSDUCERS.lowrance);
     expect(primary("nope")).toBe(TRANSDUCERS.lowrance);
   });
+
+  it.each(INHERITED)(
+    "is the first Lowrance preset for the name %s, which every object has",
+    (key) => {
+      expect(primary(key)).toBe(TRANSDUCERS.lowrance);
+      expect(combined(key, "")).toBe(TRANSDUCERS.lowrance);
+      expect(namesOf(key, "at2").side).toBe("SideScan");
+    },
+  );
 });
 
 describe("livePreset: the chosen live sonar", () => {
@@ -170,6 +218,11 @@ describe("livePreset: the chosen live sonar", () => {
     expect(livePreset("")).toBe(LIVE_RATED.at2);
     expect(livePreset("nope")).toBe(LIVE_RATED.at2);
   });
+
+  it.each(INHERITED)("is ActiveTarget 2 for the name %s, which every object has", (key) => {
+    expect(livePreset(key)).toBe(LIVE_RATED.at2);
+    expect(namesOf("lowrance", key).live).toBe("ActiveTarget 2");
+  });
 });
 
 describe("secondary: the second imaging transducer", () => {
@@ -177,12 +230,57 @@ describe("secondary: the second imaging transducer", () => {
     expect(secondary("lowrance", "lowrance_nose")).toBe(TRANSDUCERS.lowrance_nose);
   });
 
-  it.each(ANY_IMAGING)("with the first transducer %j: any other preset, of any brand", (first) => {
-    for (const second of ANY_IMAGING) {
-      const taken = second !== "" && second !== "nope" && second !== first;
-      expect(secondary(first, second)).toBe(taken ? transducers[second] : null);
-    }
+  // Only a preset the list of second transducers offers is taken: another preset of the
+  // first one's brand. The brand "other" has none, and with no or an unknown first transducer the
+  // fallback (the first Lowrance preset) is the first one, so it is not its own second.
+  const BRAND_OF: Readonly<Record<string, string[]>> = {
+    lowrance: ["lowrance", "lowrance_nose"],
+    lowrance_nose: ["lowrance", "lowrance_nose"],
+    hb_xm9hw: HUMMINBIRD,
+    hb_xm14hw: HUMMINBIRD,
+    hb_xm14cmsi: HUMMINBIRD,
+    hb_xnt9hw150: HUMMINBIRD,
+    hb_xm920: HUMMINBIRD,
+    other: [],
+    "": ["lowrance", "lowrance_nose"],
+    nope: ["lowrance", "lowrance_nose"],
+  };
+  // What the page calculates the first one as: the key itself, or the fallback.
+  const asFirst = (first: string): string =>
+    first in BRAND_OF && first !== "nope" && first !== "" ? first : "lowrance";
+
+  it.each(ANY_IMAGING)(
+    "with the first transducer %j: only another preset of its brand",
+    (first) => {
+      for (const second of ANY_IMAGING) {
+        const taken = (BRAND_OF[first] ?? []).includes(second) && second !== asFirst(first);
+        expect(secondary(first, second)).toBe(taken ? transducers[second] : null);
+      }
+    },
+  );
+
+  it.each([
+    ["a Humminbird beside a Lowrance", "lowrance", "hb_xm9hw"],
+    ["a Lowrance beside a Humminbird", "hb_xm9hw", "lowrance"],
+    ["anything beside the brand other", "other", "lowrance"],
+    ["the brand other beside a Lowrance", "lowrance", "other"],
+    ["the fallback beside no first transducer", "", "lowrance"],
+    ["the fallback beside an unknown first transducer", "nope", "lowrance"],
+    ["the first transducer itself", "hb_xm9hw", "hb_xm9hw"],
+  ])("takes no second transducer for %s", (_name, first, second) => {
+    expect(secondary(first, second)).toBeNull();
   });
+
+  it.each([
+    ["no first transducer", ""],
+    ["an unknown first transducer", "nope"],
+  ])(
+    "takes the nosecone as the second one of %s, as it does beside the fallback",
+    (_name, first) => {
+      expect(secondary(first, "lowrance_nose")).toBe(TRANSDUCERS.lowrance_nose);
+      expect(combined(first, "lowrance").label).toBe(TRANSDUCERS.lowrance.label);
+    },
+  );
 });
 
 describe("secondaryView: the list of second transducers", () => {
@@ -196,9 +294,9 @@ describe("secondaryView: the list of second transducers", () => {
     ["hb_xnt9hw150", ["hb_xm9hw", "hb_xm14hw", "hb_xm14cmsi", "hb_xm920"], false, "2ec5cb78", 269],
     ["hb_xm920", ["hb_xm9hw", "hb_xm14hw", "hb_xm14cmsi", "hb_xnt9hw150"], false, "5da62a16", 288],
     ["other", [], true, "6440cc54", 30],
-    // No first transducer, or an unknown one: the brand is the fallback's, and the fallback itself is offered.
-    ["", ["lowrance", "lowrance_nose"], false, "61416f65", 197],
-    ["nope", ["lowrance", "lowrance_nose"], false, "61416f65", 197],
+    // No first transducer, or an unknown one: the first one is the fallback, so the list is that of the fallback.
+    ["", ["lowrance_nose"], false, "04e0dae2", 116],
+    ["nope", ["lowrance_nose"], false, "04e0dae2", 116],
   ];
 
   it.each(expected)(
@@ -235,7 +333,23 @@ describe("liveView: the list of live sonars", () => {
     ["lowrance", ...LOWRANCE],
     ["lowrance_nose", ...LOWRANCE],
     ...HUMMINBIRD.map((key): [string, string[], string, number] => [key, ...HB]),
-    ["other", ["at2", "at2xl", "lvs34", "ml2", "other"], "a118a86d", 273],
+    [
+      "other",
+      [
+        "at2",
+        "at2xl",
+        "lvs34",
+        "lvs2_forward",
+        "lvs2_down",
+        "lvs2_perspective",
+        "ml2",
+        "pinglive",
+        "pinglive_mini",
+        "other",
+      ],
+      "879afb17",
+      640,
+    ],
     ["", ...LOWRANCE],
     ["nope", ...LOWRANCE],
   ];
@@ -273,64 +387,107 @@ describe("combined: the transducer the page calculates with", () => {
     },
   );
 
-  // first, second, digest of the combined preset as `presetLines` gives it
+  // first, second, digest of the combined preset as `presetLines` gives it. A frequency both have is
+  // listed once for each transducer (the decision of 2026-12-02); the earlier page listed it once.
   it.each([
-    ["lowrance", "lowrance_nose", "3599ad92"],
-    ["lowrance_nose", "lowrance", "ba01bf0c"],
-    ["hb_xm9hw", "hb_xm14hw", "0edc2225"],
-    ["hb_xm9hw", "hb_xm14cmsi", "482e7a24"],
-    ["hb_xm9hw", "hb_xnt9hw150", "faa9e822"],
-    ["hb_xm9hw", "hb_xm920", "e034ea2e"],
-    ["hb_xm14hw", "hb_xm9hw", "8075b93a"],
-    ["hb_xm14hw", "hb_xm14cmsi", "c8f11309"],
-    ["hb_xm14hw", "hb_xnt9hw150", "30be12eb"],
-    ["hb_xm14hw", "hb_xm920", "c0ceb41f"],
-    ["hb_xm14cmsi", "hb_xm9hw", "b5c70781"],
-    ["hb_xm14cmsi", "hb_xm14hw", "adaa4494"],
-    ["hb_xm14cmsi", "hb_xnt9hw150", "917acbd9"],
-    ["hb_xm14cmsi", "hb_xm920", "5d9ce493"],
-    ["hb_xnt9hw150", "hb_xm9hw", "5f277ad1"],
-    ["hb_xnt9hw150", "hb_xm14hw", "79885658"],
-    ["hb_xnt9hw150", "hb_xm14cmsi", "8ebedab2"],
-    ["hb_xnt9hw150", "hb_xm920", "cbc3f87a"],
-    ["hb_xm920", "hb_xm9hw", "ba9e5b64"],
-    ["hb_xm920", "hb_xm14hw", "5ca90caf"],
-    ["hb_xm920", "hb_xm14cmsi", "597980dd"],
-    ["hb_xm920", "hb_xnt9hw150", "21bcdb6d"],
-    // Pairs of two brands, which the page's lists never offer.
-    ["lowrance", "hb_xm9hw", "16fb2bc5"],
+    ["hb_xm9hw", "hb_xm14hw", "f2c8fbc1"],
+    ["hb_xm9hw", "hb_xm14cmsi", "67be117a"],
+    ["hb_xm9hw", "hb_xnt9hw150", "515590ab"],
+    ["hb_xm9hw", "hb_xm920", "6d8b4d77"],
+    ["hb_xm14hw", "hb_xm9hw", "7152bf76"],
+    ["hb_xm14hw", "hb_xm14cmsi", "431cd305"],
+    ["hb_xm14hw", "hb_xnt9hw150", "9aa40e72"],
+    ["hb_xm14hw", "hb_xm920", "06e52074"],
+    ["hb_xm14cmsi", "hb_xm9hw", "c390542f"],
+    ["hb_xm14cmsi", "hb_xm14hw", "566cd8d1"],
+    ["hb_xm14cmsi", "hb_xnt9hw150", "b60a5524"],
+    ["hb_xm14cmsi", "hb_xm920", "bc77ca98"],
+    ["hb_xnt9hw150", "hb_xm9hw", "ae4d0944"],
+    ["hb_xnt9hw150", "hb_xm14hw", "97222806"],
+    ["hb_xnt9hw150", "hb_xm14cmsi", "4018b177"],
+    ["hb_xnt9hw150", "hb_xm920", "8db6b922"],
+    ["hb_xm920", "hb_xm9hw", "1ff623b2"],
+    ["hb_xm920", "hb_xm14hw", "2067e288"],
+    ["hb_xm920", "hb_xm14cmsi", "79a37908"],
+    ["hb_xm920", "hb_xnt9hw150", "fac12a86"],
+  ])(
+    "%s with %s is the earlier page's combination, a shared frequency listed for each transducer",
+    (first, second, fnv) => {
+      expect(fnv1a(JSON.stringify(presetLines(combined(first, second))))).toBe(fnv);
+    },
+  );
+
+  // The earlier page's combination, except that the Blue Bottle figures of the nosecone are at confidence 2 (they were 3)
+  // and a shared frequency (83 and 200 kHz of 2D, 455 kHz to the side) is listed for each transducer.
+  it.each([
+    ["lowrance", "lowrance_nose", "3dcf4635"],
+    ["lowrance_nose", "lowrance", "6ad0f301"],
+  ])(
+    "%s with %s is the earlier page's combination, with the Blue Bottle figures at confidence 2 and a shared frequency listed for each transducer",
+    (first, second, fnv) => {
+      expect(fnv1a(JSON.stringify(presetLines(combined(first, second))))).toBe(fnv);
+    },
+  );
+
+  // A pair of two brands is no combination the page offers, and the second one is not taken.
+  // `merged` still joins any two presets, as the earlier page's `PC` did, and these are its digests. The two pairs
+  // with no frequency in common (the XM 9 20 with Other, Other with the Lowrance) keep the earlier page's digest.
+  it.each([
+    ["lowrance", "hb_xm9hw", "5dda6757"],
     ["hb_xm920", "other", "291f2f8d"],
     ["other", "lowrance", "0a0ec692"],
     // The only pairs with a frequency of the same text under two names (83 and 200 kHz).
-    ["lowrance", "hb_xm920", "80d4c675"],
-    ["hb_xm920", "lowrance", "83e95930"],
-    ["lowrance_nose", "hb_xm920", "24593a1e"],
-    ["hb_xm920", "lowrance_nose", "84170d5b"],
-  ])("%s with %s is the earlier page's combination", (first, second, fnv) => {
-    expect(fnv1a(JSON.stringify(presetLines(combined(first, second))))).toBe(fnv);
-  });
+    ["lowrance", "hb_xm920", "297dbb0b"],
+    ["hb_xm920", "lowrance", "f9788d4b"],
+    // The nosecone's Blue Bottle figures are at confidence 2 (the earlier page's digest of this pair was 24593a1e).
+    ["lowrance_nose", "hb_xm920", "4967c372"],
+    ["hb_xm920", "lowrance_nose", "e9b1bd26"],
+  ])(
+    "%s merged with %s is the earlier page's combination, a shared frequency listed for each transducer",
+    (first, second, fnv) => {
+      const [p, s] = [transducers[first], transducers[second]];
+      if (!p || !s) throw new Error("no such preset");
+      expect(fnv1a(JSON.stringify(presetLines(merged(p, s))))).toBe(fnv);
+      // The page takes none of these as a second transducer: it calculates with the first alone.
+      expect(combined(first, second)).toBe(p);
+    },
+  );
+
+  it.each(["", "nope"])(
+    "with the first transducer %j: the fallback is not its own second",
+    (first) => {
+      expect(combined(first, "lowrance")).toBe(TRANSDUCERS.lowrance);
+      // Its partner of the same brand is taken, as beside the fallback itself.
+      expect(combined(first, "lowrance_nose")).toEqual(combined("lowrance", "lowrance_nose"));
+    },
+  );
 
   it("takes a frequency of the second for another when its name differs, though the frequency is the same", () => {
+    const m = (a: string, b: string): Preset => {
+      const [p, s] = [transducers[a], transducers[b]];
+      if (!p || !s) throw new Error("no such preset");
+      return merged(p, s);
+    };
     // 83 and 200 kHz: Medium CHIRP and High CHIRP on the Lowrance, no name on the Humminbird XM 9 20.
-    expect(presetLines(combined("lowrance", "hb_xm920")).cone).toEqual([
+    expect(presetLines(m("lowrance", "hb_xm920")).cone).toEqual([
       "Medium CHIRP|83 kHz|50|305|2|ht1|5|aihd|",
       "High CHIRP|200 kHz|20|305|2|ht1|5|aihd|",
       "|83 kHz (XM 9 20)|60||5|hbart|||sec",
       "|200 kHz (XM 9 20)|20||5|hbart|||sec",
     ]);
-    expect(presetLines(combined("hb_xm920", "lowrance")).cone).toEqual([
+    expect(presetLines(m("hb_xm920", "lowrance")).cone).toEqual([
       "|83 kHz|60||5|hbart|||",
       "|200 kHz|20||5|hbart|||",
       "Medium CHIRP|83 kHz (transom HD)|50|305|2|ht1|5|aihd|sec",
       "High CHIRP|200 kHz (transom HD)|20|305|2|ht1|5|aihd|sec",
     ]);
-    expect(presetLines(combined("lowrance_nose", "hb_xm920")).cone).toEqual([
+    expect(presetLines(m("lowrance_nose", "hb_xm920")).cone).toEqual([
       "Medium CHIRP|83 kHz|50|305|2|ht1|5|nose|",
       "High CHIRP|200 kHz|20|305|2|ht1|5|nose|",
       "|83 kHz (XM 9 20)|60||5|hbart|||sec",
       "|200 kHz (XM 9 20)|20||5|hbart|||sec",
     ]);
-    expect(presetLines(combined("hb_xm920", "lowrance_nose")).cone).toEqual([
+    expect(presetLines(m("hb_xm920", "lowrance_nose")).cone).toEqual([
       "|83 kHz|60||5|hbart|||",
       "|200 kHz|20||5|hbart|||",
       "Medium CHIRP|83 kHz (nosecone)|50|305|2|ht1|5|nose|sec",
@@ -338,55 +495,118 @@ describe("combined: the transducer the page calculates with", () => {
     ]);
   });
 
-  it("adds the frequencies only the second has, marked with its short name; CHIRP in a frequency does not make it another", () => {
+  it("lists a frequency both transducers have once for each, marked with its transducer; CHIRP in a frequency does not make it another", () => {
+    // The 2D frequencies 83 and 200 kHz and the side frequency 455 kHz are shared; the rest of the lists is not.
     expect(presetLines(combined("lowrance", "lowrance_nose"))).toEqual({
       label:
         "Lowrance Active Imaging HD 3-in-1 (Medium/High) + Lowrance Active Imaging 3-in-1 (Recon nosecone)",
       names: { side: "SideScan", down: "DownScan" },
-      note: ["2a271f5f", 1078],
+      note: digest(
+        `${TRANSDUCERS.lowrance.note} Second transducer, ${TRANSDUCERS.lowrance_nose.label}: ${TRANSDUCERS.lowrance_nose.note} ${NOTE_SHARED}`,
+      ),
       edge: 5,
       edgeSrc: "An example",
-      cone: ["Medium CHIRP|83 kHz|50|305|2|ht1|5|aihd|", "High CHIRP|200 kHz|20|305|2|ht1|5|aihd|"],
+      cone: [
+        "Medium CHIRP|83 kHz (transom HD)|50|305|2|ht1|5|aihd|",
+        "High CHIRP|200 kHz (transom HD)|20|305|2|ht1|5|aihd|",
+        "Medium CHIRP|83 kHz (nosecone)|50|305|2|ht1|5|nose|sec",
+        "High CHIRP|200 kHz (nosecone)|20|305|2|ht1|5|nose|sec",
+      ],
       down: [
         "-|700 kHz CHIRP|51|46|2|bbm|5|aihd|",
         "-|1200 kHz CHIRP|30|27|2|bbm|5|aihd|",
-        "-|455 kHz (nosecone)|75|91|3|bbm|5|nose|sec",
-        "-|800 kHz (nosecone)|45|91|3|bbm|5|nose|sec",
+        "-|455 kHz (nosecone)|75|91|2|bbm|5|nose|sec",
+        "-|800 kHz (nosecone)|45|91|2|bbm|5|nose|sec",
       ],
       side: [
-        "-|455 kHz CHIRP|85|91|1|ht58|5|aihd|",
+        "-|455 kHz CHIRP (transom HD)|85|91|1|ht58|5|aihd|",
         "-|1075 kHz CHIRP|36|46|1||5|aihd|",
         "-|800 kHz (nosecone)|48|46|1||5|nose|sec",
+        "-|455 kHz (nosecone)|85|91|1|ht58|5|nose|sec",
       ],
       keys: "label,names,note,cone,down,side,edge,edgeSrc",
     });
   });
 
-  it("drops a frequency of the second that the first has, also when its angle differs", () => {
+  it("lists a frequency the transducers share once for each, with its own angle and range", () => {
     // 800 kHz to the side: 86° on the first, 55° on the second.
     expect(presetLines(combined("hb_xm9hw", "hb_xm14hw"))).toEqual({
       label: "Humminbird XM 9 HW MSI T + Humminbird XM 14 HW MSI T",
       names: { side: "Side Imaging", down: "Down Imaging" },
-      note: ["974249d5", 926],
+      note: digest(
+        `${TRANSDUCERS.hb_xm9hw.note} Second transducer, ${TRANSDUCERS.hb_xm14hw.label}: ${TRANSDUCERS.hb_xm14hw.note} ${NOTE_SHARED}`,
+      ),
       edge: 4,
       edgeSrc: "Not published; set so the fan reaches straight down",
-      cone: ["CHIRP Wide|140–200 kHz|42||5|hbart|||", "CHIRP Narrow|180–240 kHz|25||5|hbart|||"],
+      cone: [
+        "CHIRP Wide|140–200 kHz (XM 9 HW)|42||5|hbart|||",
+        "CHIRP Narrow|180–240 kHz (XM 9 HW)|25||5|hbart|||",
+        "CHIRP Wide|140–200 kHz (XM 14 HW)|42||5|hbart|||sec",
+        "CHIRP Narrow|180–240 kHz (XM 14 HW)|25||5|hbart|||sec",
+      ],
       down: [
-        "-|455 kHz|75|122|5|hbart|5|hbart|",
-        "-|800 kHz|45|38|5|hbart|5|hbart|",
-        "-|MEGA Imaging+|75|61|5|hbart|5|hbart|",
+        "-|455 kHz (XM 9 HW)|75|122|5|hbart|5|hbart|",
+        "-|800 kHz (XM 9 HW)|45|38|5|hbart|5|hbart|",
+        "-|MEGA Imaging+ (XM 9 HW)|75|61|5|hbart|5|hbart|",
+        "-|455 kHz (XM 14 HW)|75|122|5|hbart|5|hbart|sec",
+        "-|800 kHz (XM 14 HW)|45|38|5|hbart|5|hbart|sec",
+        "-|MEGA Imaging+ (XM 14 HW)|75|76|5|hbart|5|hbart|sec",
       ],
       side: [
-        "-|455 kHz|86|244|5|hbart|5|hbart|",
-        "-|800 kHz|86|76|5|hbart|5|hbart|",
-        "-|MEGA Imaging+|86|122|5|hbart|5|hbart|",
+        "-|455 kHz (XM 9 HW)|86|244|5|hbart|5|hbart|",
+        "-|800 kHz (XM 9 HW)|86|76|5|hbart|5|hbart|",
+        "-|MEGA Imaging+ (XM 9 HW)|86|122|5|hbart|5|hbart|",
+        "-|455 kHz (XM 14 HW)|86|244|5|hbart|5|hbart|sec",
+        "-|800 kHz (XM 14 HW)|55|76|5|hbart|5|hbart|sec",
+        "-|MEGA Imaging+ (XM 14 HW)|86|152|5|hbart|5|hbart|sec",
       ],
       keys: "label,names,note,cone,down,side,edge,edgeSrc",
     });
   });
 
+  it("gives 800 kHz to the side one row at 86° and one at 55°, each named by its transducer", () => {
+    const rows = combined("hb_xm9hw", "hb_xm14hw").side.filter((c) => c.f.startsWith("800 kHz"));
+    expect(rows.map((c) => [c.f, c.a, c.r, c.sec ?? false])).toEqual([
+      ["800 kHz (XM 9 HW)", 86, 76, false],
+      ["800 kHz (XM 14 HW)", 55, 76, true],
+    ]);
+    // The other way round, the first transducer's row comes first.
+    expect(
+      combined("hb_xm14hw", "hb_xm9hw")
+        .side.filter((c) => c.f.startsWith("800 kHz"))
+        .map((c) => [c.f, c.a]),
+    ).toEqual([
+      ["800 kHz (XM 14 HW)", 55],
+      ["800 kHz (XM 9 HW)", 86],
+    ]);
+  });
+
+  it("keeps the note of a pair with no frequency in common, and the first's rows that are not shared as they are", () => {
+    const [p, s] = [TRANSDUCERS.hb_xm920, TRANSDUCERS.other];
+    const both = merged(p, s);
+    expect(both.note).toBe(`${p.note} Second transducer, ${s.label}: ${s.note} ${NOTE_ADDED}`);
+    for (const list of ["cone", "down", "side"] as const) {
+      p[list].forEach((c, i) => {
+        expect(both[list][i]).toBe(c);
+      });
+      expect(both[list]).toHaveLength(p[list].length + s[list].length);
+    }
+    // In a pair that shares frequencies, the first's row that is not shared is the preset's own row.
+    const nose = combined("lowrance", "lowrance_nose");
+    expect(nose.down[0]).toBe(TRANSDUCERS.lowrance.down[0]);
+    expect(nose.side[1]).toBe(TRANSDUCERS.lowrance.side[1]);
+    expect(nose.side[0]).not.toBe(TRANSDUCERS.lowrance.side[0]);
+  });
+
+  it("does not offer a transducer as its own second, so no frequency is listed twice for one transducer", () => {
+    for (const key of IMAGING_KEYS) {
+      expect(secondaryView(key, key)["img-s"]?.value).toBe("");
+      expect(secondary(key, key)).toBeNull();
+    }
+  });
+
   it("gives an added frequency every key, also those the second transducer leaves out", () => {
-    const added = combined("hb_xm920", "other").down.find((c) => c.sec);
+    const added = merged(TRANSDUCERS.hb_xm920, TRANSDUCERS.other).down.find((c) => c.sec);
     expect(added).toBeDefined();
     expect(Object.keys(added ?? {})).toEqual([
       "f",
@@ -400,7 +620,7 @@ describe("combined: the transducer the page calculates with", () => {
       "rs",
       "sec",
     ]);
-    expect(presetLines(combined("hb_xm920", "other")).cone).toEqual([
+    expect(presetLines(merged(TRANSDUCERS.hb_xm920, TRANSDUCERS.other)).cone).toEqual([
       "|83 kHz|60||5|hbart|||",
       "|200 kHz|20||5|hbart|||",
       "|Low (other)|50||1||||sec",
@@ -417,6 +637,147 @@ describe("combined: the transducer the page calculates with", () => {
       "Not published; set so the fan reaches straight down",
     ]);
     expect(JSON.stringify(TRANSDUCERS)).toBe(before);
+  });
+});
+
+describe("combined: a state saved with the earlier lists keeps its rows", () => {
+  /** The earlier page's merge (`PC`, lines 190 to 193), written here again and not taken from `merged`: the first's rows, then the second's rows the first has no frequency for. */
+  const keyOf = (c: Cone): string => `${c.n || ""}|${c.f.replace(/ CHIRP$/, "")}`;
+  const earlierRows = (a: readonly Cone[], b: readonly Cone[], short: string): Cone[] => {
+    const have = new Set(a.map(keyOf));
+    return a.concat(
+      b
+        .filter((c) => !have.has(keyOf(c)))
+        .map((c) => ({ ...c, f: `${c.f} (${short})`, sec: true })),
+    );
+  };
+  const earlierPair = (first: string, second: string): Preset => {
+    const p = primary(first);
+    const s = secondary(first, second);
+    if (s === null) throw new Error("not a pair the page offers");
+    return {
+      ...p,
+      cone: earlierRows(p.cone, s.cone, s.short),
+      down: earlierRows(p.down, s.down, s.short),
+      side: earlierRows(p.side, s.side, s.short),
+    };
+  };
+
+  /** Every pair of transducers the page offers: a first and a second the list of second transducers shows. */
+  const PAIRS = Object.keys(TRANSDUCERS).flatMap((first) =>
+    Object.keys(TRANSDUCERS)
+      .filter((second) => secondary(first, second) !== null)
+      .map((second): [string, string] => [first, second]),
+  );
+
+  /** The rows of the angles, by field id, each as the html the page writes (label, default, source). */
+  const rowsOf = (p: Preset): Map<string, string> => {
+    const html = anglesView(p, "inner")["ang-img"]?.html ?? "";
+    const rows = html.matchAll(
+      /<div class="arow"><label for="((?:cone|down|side)\d+)">.*?<\/p><\/div>/g,
+    );
+    return new Map(Array.from(rows, (m) => [m[1] ?? "", m[0]]));
+  };
+
+  /** The saved values of a state the earlier page wrote: a different number in every angle field. */
+  const savedFields = (p: Preset): Record<string, string> => {
+    const fields: Record<string, string> = {};
+    for (const [kind, list] of [
+      ["cone", p.cone],
+      ["down", p.down],
+      ["side", p.side],
+    ] as const) {
+      for (const [i] of list.entries()) fields[`${kind}${i}`] = String(20 + i + kind.length);
+    }
+    return fields;
+  };
+
+  it("has 22 pairs the page offers", () => {
+    expect(PAIRS).toHaveLength(22);
+  });
+
+  it.each(PAIRS)(
+    "%s with %s: every row of the earlier lists is at its earlier place, the rows of a shared frequency are after them",
+    (first, second) => {
+      const [now, before] = [combined(first, second), earlierPair(first, second)];
+      const mark = ` (${primary(first).short})`;
+      for (const kind of ["cone", "down", "side"] as const) {
+        const [rows, was] = [now[kind], before[kind]];
+        // The earlier rows, in their places: the same figures and the same frequency, and the first's name on a shared one.
+        expect(rows.length).toBeGreaterThanOrEqual(was.length);
+        for (const [i, c] of was.entries()) {
+          expect([`${kind}${i}`, { ...rows[i], f: rows[i]?.f.replace(mark, "") }]).toEqual([
+            `${kind}${i}`,
+            c,
+          ]);
+        }
+        // What follows is the second's rows of a frequency the first has.
+        const first_ = new Set(was.filter((c) => !c.sec).map(keyOf));
+        for (const c of rows.slice(was.length)) {
+          expect(c.sec).toBe(true);
+          expect(
+            first_.has(
+              keyOf({ ...c, f: c.f.replace(` (${secondary(first, second)?.short})`, "") }),
+            ),
+          ).toBe(true);
+        }
+      }
+    },
+  );
+
+  it.each(PAIRS)(
+    "%s with %s: the angles, the frequencies and the beams of a state saved by the earlier page load on the same rows",
+    (first, second) => {
+      const [now, before] = [combined(first, second), earlierPair(first, second)];
+      const mark = ` (${primary(first).short})`;
+      // The fields of the angles: the row of each earlier field id is the same row, field for field.
+      const [rowsNow, rowsBefore] = [rowsOf(now), rowsOf(before)];
+      for (const [id, html] of rowsBefore) {
+        expect([id, rowsNow.get(id)?.replaceAll(mark, "")]).toEqual([id, html]);
+      }
+      // The saved numbers: each earlier field id gives its number to the same frequency.
+      const fields = savedFields(before);
+      const [loadedNow, loadedBefore] = [parseSettings(fields, now), parseSettings(fields, before)];
+      for (const kind of ["cone", "down", "side"] as const) {
+        for (const [i, c] of loadedBefore[kind].entries()) {
+          const got = loadedNow[kind][i];
+          expect([`${kind}${i}`, { ...got, f: got?.f.replace(mark, "") }]).toEqual([
+            `${kind}${i}`,
+            c,
+          ]);
+        }
+      }
+      // The chosen frequencies: every saved choice of a row the earlier page listed is kept, and it is that row.
+      for (const [kind, key] of [
+        ["cone", "f2d"],
+        ["down", "fds"],
+        ["side", "ssf"],
+      ] as const) {
+        for (let i = 0; i < before[kind].length; i++) {
+          const chosen = frequencyChoice({ f2d: String(i), fds: String(i), ssf: String(i) }, now);
+          expect([kind, i, chosen[key]]).toEqual([kind, i, String(i)]);
+        }
+      }
+    },
+  );
+
+  it("loads the state of the earlier page for XM 14 CMSI with XM 14 HW on 800 kHz: side2 is 55, and the choices of 800 kHz are the third", () => {
+    const now = combined("hb_xm14cmsi", "hb_xm14hw");
+    const fields = { side2: "55" };
+    const loaded = parseSettings(fields, now);
+    expect(loaded.side[2]).toEqual({ f: "800 kHz (XM 14 HW)", r: 76, a: 55, def: 55 });
+    // The earlier page's 800 kHz of the second transducer: the third choice of down and of side imaging.
+    expect(now.down[2]?.f).toBe("800 kHz (XM 14 HW)");
+    expect(now.side[2]?.f).toBe("800 kHz (XM 14 HW)");
+    expect(frequencyChoice({ f2d: "1", fds: "2", ssf: "2" }, now)).toEqual({
+      f2d: "1",
+      fds: "2",
+      ssf: "2",
+    });
+    // The 455 kHz of the second transducer, listed for it now, comes after the rows of the earlier page.
+    expect(now.side[3]?.f).toBe("455 kHz (XM 14 HW)");
+    expect(now.side[3]?.a).toBe(86);
+    expect(now.side).toHaveLength(5);
   });
 });
 
@@ -489,6 +850,10 @@ describe("nameFor: the name an element marked with a name key shows", () => {
     expect(nameFor(names, "nope")).toBeUndefined();
     expect(nameFor(names, "")).toBeUndefined();
   });
+
+  it.each(INHERITED)("is nothing for the name %s, which every object has", (key) => {
+    expect(nameFor(names, key)).toBeUndefined();
+  });
 });
 
 describe("coneLabel: how a 2D frequency is labelled", () => {
@@ -541,34 +906,34 @@ describe("anglesView: the angles of the imaging transducer", () => {
   // first, second, digest and length of the html, with the narrower fans aimed at the inner edge
   it.each([
     ["lowrance", "", "2d5ad2ec", 4317],
-    ["lowrance", "lowrance_nose", "ab13e465", 5921],
-    ["lowrance_nose", "", "6ab8bda6", 4224],
-    ["lowrance_nose", "lowrance", "9379540a", 5850],
+    ["lowrance", "lowrance_nose", "467ec61d", 7153],
+    ["lowrance_nose", "", "2064f85c", 4224],
+    ["lowrance_nose", "lowrance", "0af79986", 7159],
     ["hb_xm9hw", "", "6a0b1219", 4944],
-    ["hb_xm9hw", "hb_xm14hw", "01b14857", 5464],
-    ["hb_xm9hw", "hb_xm14cmsi", "b5122132", 5543],
-    ["hb_xm9hw", "hb_xnt9hw150", "de9d047a", 6185],
-    ["hb_xm9hw", "hb_xm920", "c804ddc8", 6694],
+    ["hb_xm9hw", "hb_xm14hw", "d86bc4cb", 8492],
+    ["hb_xm9hw", "hb_xm14cmsi", "2a28c2f4", 7866],
+    ["hb_xm9hw", "hb_xnt9hw150", "07b3c90a", 7767],
+    ["hb_xm9hw", "hb_xm920", "e9a14e8f", 8267],
     ["hb_xm14hw", "", "894d1f85", 4951],
-    ["hb_xm14hw", "hb_xm9hw", "abe693dd", 5470],
-    ["hb_xm14hw", "hb_xm14cmsi", "1844858c", 5550],
-    ["hb_xm14hw", "hb_xnt9hw150", "e8bc860c", 6192],
-    ["hb_xm14hw", "hb_xm920", "2b00b93e", 6701],
+    ["hb_xm14hw", "hb_xm9hw", "f69ed445", 8498],
+    ["hb_xm14hw", "hb_xm14cmsi", "dc45d5fc", 7879],
+    ["hb_xm14hw", "hb_xnt9hw150", "d17daf4e", 7778],
+    ["hb_xm14hw", "hb_xm920", "75c2e37b", 8278],
     ["hb_xm14cmsi", "", "bc50d41d", 4349],
-    ["hb_xm14cmsi", "hb_xm9hw", "18f15bd7", 5563],
-    ["hb_xm14cmsi", "hb_xm14hw", "5d330a7d", 5566],
-    ["hb_xm14cmsi", "hb_xnt9hw150", "2a6a4876", 5590],
-    ["hb_xm14cmsi", "hb_xm920", "9153e5d0", 6794],
+    ["hb_xm14cmsi", "hb_xm9hw", "5cbf8403", 7886],
+    ["hb_xm14cmsi", "hb_xm14hw", "eb50f9ad", 7895],
+    ["hb_xm14cmsi", "hb_xnt9hw150", "f2ad0178", 7184],
+    ["hb_xm14cmsi", "hb_xm920", "5c1921d7", 7658],
     ["hb_xnt9hw150", "", "1a4492a5", 4269],
-    ["hb_xnt9hw150", "hb_xm9hw", "ab8adab9", 6190],
-    ["hb_xnt9hw150", "hb_xm14hw", "da4c1a4f", 6195],
-    ["hb_xnt9hw150", "hb_xm14cmsi", "38b99b4e", 5581],
-    ["hb_xnt9hw150", "hb_xm920", "ad0e9a78", 6009],
+    ["hb_xnt9hw150", "hb_xm9hw", "6b94163b", 7772],
+    ["hb_xnt9hw150", "hb_xm14hw", "367d03d5", 7781],
+    ["hb_xnt9hw150", "hb_xm14cmsi", "2da82a88", 7175],
+    ["hb_xnt9hw150", "hb_xm920", "0bb844ad", 7596],
     ["hb_xm920", "", "49664a6c", 4775],
-    ["hb_xm920", "hb_xm9hw", "ac3ca0e1", 6701],
-    ["hb_xm920", "hb_xm14hw", "a60519b1", 6706],
-    ["hb_xm920", "hb_xm14cmsi", "4fbb990c", 6793],
-    ["hb_xm920", "hb_xnt9hw150", "284cabba", 6011],
+    ["hb_xm920", "hb_xm9hw", "d396a43e", 8274],
+    ["hb_xm920", "hb_xm14hw", "7805e864", 8283],
+    ["hb_xm920", "hb_xm14cmsi", "94ff7a75", 7657],
+    ["hb_xm920", "hb_xnt9hw150", "acf5c64d", 7598],
     ["other", "", "ddfacb25", 3516],
   ])("%s with %j writes the earlier page's html", (first, second, fnv, length) => {
     const view = anglesView(combined(first, second), "inner");
@@ -578,7 +943,7 @@ describe("anglesView: the angles of the imaging transducer", () => {
 
   it.each([
     ["lowrance", "", "7c73ede0", 4317],
-    ["lowrance", "lowrance_nose", "253aa8d5", 5921],
+    ["lowrance", "lowrance_nose", "2f0f136d", 7153],
   ])(
     "%s with %j, aimed around the center line, writes the earlier page's html",
     (first, second, fnv, length) => {
@@ -608,29 +973,39 @@ describe("frequencyChoice: the chosen frequencies after the transducer changed",
     ["lowrance", '{"f2d":"1","fds":"1","ssf":"1"}', '{"f2d":"1","fds":"1","ssf":"1"}'],
     ["lowrance", '{"f2d":"2","fds":"2","ssf":"2"}', '{"f2d":"0","fds":"0","ssf":"0"}'],
     ["lowrance", '{"f2d":"3","fds":"3","ssf":"3"}', '{"f2d":"0","fds":"0","ssf":"0"}'],
-    ["lowrance", '{"f2d":"","fds":"x","ssf":"-1"}', '{"f2d":"","fds":"0","ssf":"-1"}'],
-    ["lowrance", '{"f2d":"1.5","fds":" 1 ","ssf":"1e0"}', '{"f2d":"1.5","fds":" 1 ","ssf":"1e0"}'],
-    ["lowrance", '{"f2d":1,"fds":null,"ssf":true}', '{"f2d":1,"fds":null,"ssf":true}'],
+    // Only the text of one of the buttons is a choice.
+    ["lowrance", '{"f2d":"","fds":"x","ssf":"-1"}', '{"f2d":"0","fds":"0","ssf":"0"}'],
+    ["lowrance", '{"f2d":"1.5","fds":" 1 ","ssf":"1e0"}', '{"f2d":"0","fds":"0","ssf":"0"}'],
+    ["lowrance", '{"f2d":1,"fds":null,"ssf":true}', '{"f2d":"0","fds":"0","ssf":"0"}'],
+    ["lowrance", '{"f2d":"01","fds":"00","ssf":"+1"}', '{"f2d":"0","fds":"0","ssf":"0"}'],
+    ["lowrance", '{"f2d":"1","fds":"01","ssf":"1 "}', '{"f2d":"1","fds":"0","ssf":"0"}'],
+    ["lowrance", '{"f2d":["1"],"fds":{"1":1},"ssf":"1"}', '{"f2d":"0","fds":"0","ssf":"1"}'],
     ["lowrance", "{}", '{"f2d":"0","fds":"0","ssf":"0"}'],
     ["hb_xm9hw", '{"f2d":"0","fds":"0","ssf":"0"}', '{"f2d":"0","fds":"0","ssf":"0"}'],
     ["hb_xm9hw", '{"f2d":"1","fds":"1","ssf":"1"}', '{"f2d":"1","fds":"1","ssf":"1"}'],
     ["hb_xm9hw", '{"f2d":"2","fds":"2","ssf":"2"}', '{"f2d":"0","fds":"2","ssf":"2"}'],
     ["hb_xm9hw", '{"f2d":"3","fds":"3","ssf":"3"}', '{"f2d":"0","fds":"0","ssf":"0"}'],
-    ["hb_xm9hw", '{"f2d":"","fds":"x","ssf":"-1"}', '{"f2d":"","fds":"0","ssf":"-1"}'],
-    ["hb_xm9hw", '{"f2d":"1.5","fds":" 1 ","ssf":"1e0"}', '{"f2d":"1.5","fds":" 1 ","ssf":"1e0"}'],
-    ["hb_xm9hw", '{"f2d":1,"fds":null,"ssf":true}', '{"f2d":1,"fds":null,"ssf":true}'],
+    ["hb_xm9hw", '{"f2d":"","fds":"x","ssf":"-1"}', '{"f2d":"0","fds":"0","ssf":"0"}'],
+    ["hb_xm9hw", '{"f2d":"1.5","fds":" 1 ","ssf":"1e0"}', '{"f2d":"0","fds":"0","ssf":"0"}'],
+    ["hb_xm9hw", '{"f2d":1,"fds":null,"ssf":true}', '{"f2d":"0","fds":"0","ssf":"0"}'],
+    ["hb_xm9hw", '{"f2d":"01","fds":"02","ssf":"2"}', '{"f2d":"0","fds":"0","ssf":"2"}'],
     ["hb_xm9hw", "{}", '{"f2d":"0","fds":"0","ssf":"0"}'],
   ])("%s, saved %s", (first, before, after) => {
     expect(JSON.stringify(frequencyChoice(saved(before), combined(first, "")))).toBe(after);
   });
 
-  it("counts the frequencies a second transducer adds", () => {
-    // Lowrance with the nosecone: two of 2D, four of down imaging, three of side imaging.
-    const ui = saved('{"f2d":"2","fds":"3","ssf":"2"}');
-    expect(frequencyChoice(ui, combined("lowrance", "lowrance_nose"))).toEqual({
-      f2d: "0",
+  it("counts the frequencies a second transducer lists, a shared one for each transducer", () => {
+    // Lowrance with the nosecone: four of 2D, four of down imaging, four of side imaging.
+    const both = combined("lowrance", "lowrance_nose");
+    expect(frequencyChoice(saved('{"f2d":"2","fds":"3","ssf":"2"}'), both)).toEqual({
+      f2d: "2",
       fds: "3",
       ssf: "2",
+    });
+    expect(frequencyChoice(saved('{"f2d":"4","fds":"4","ssf":"4"}'), both)).toEqual({
+      f2d: "0",
+      fds: "0",
+      ssf: "0",
     });
   });
 
@@ -660,7 +1035,7 @@ describe("liveAnglesView: the angles of the live sonar", () => {
   it("writes a row for the width and one for the thickness, each with its source and confidence", () => {
     expect(liveAnglesView(LIVE_RATED.at2)).toEqual({
       "ang-live": {
-        html: '<div class="agrp"><h3>ActiveTarget 2</h3><div class="arow"><label for="atw">Fan width</label><div class="ain"><input id="atw" type="text" inputmode="decimal" autocomplete="off" value="135" data-save data-def="135"><span>°</span></div><p class="src" data-src="atw">Bass Pro Shops article on ActiveTarget 2 (Scout); Lowrance publishes none · confidence 3/5</p></div><div class="arow"><label for="att">Slice thickness</label><div class="ain"><input id="att" type="text" inputmode="decimal" autocomplete="off" value="18" data-save data-def="18"><span>°</span></div><p class="src" data-src="att">Third-party figure for the first ActiveTarget (The Idaho Fisherman), repeated for ActiveTarget 2 by other blogs; not published by Lowrance · confidence 2/5</p></div><p class="err" id="aat-err" hidden></p></div>',
+        html: '<div class="agrp"><h3>ActiveTarget 2</h3><div class="arow"><label for="atw">Fan width</label><div class="ain"><input id="atw" type="text" inputmode="decimal" autocomplete="off" value="135" data-save data-def="135"><span>°</span></div><p class="src" data-src="atw">Bass Pro Shops article on ActiveTarget 2 (Scout); as far as could be found, Lowrance publishes none · confidence 3/5</p></div><div class="arow"><label for="att">Slice thickness</label><div class="ain"><input id="att" type="text" inputmode="decimal" autocomplete="off" value="18" data-save data-def="18"><span>°</span></div><p class="src" data-src="att">Third-party figure for the first ActiveTarget (The Idaho Fisherman), repeated for ActiveTarget 2 by other blogs; not published by Lowrance · confidence 2/5</p></div><p class="err" id="aat-err" hidden></p></div>',
       },
     });
   });
@@ -767,6 +1142,58 @@ function expectText(
   expect(written).toBe(normalise(was));
 }
 
+/** The live sonars the earlier page had: those of the Garmin LiveScope 2 and the two Accuphy ones are newer. */
+const EARLIER_LIVE_KEYS = LIVE_KEYS.filter(
+  (key) => !key.startsWith("lvs2_") && !key.startsWith("pinglive"),
+);
+
+/** The list of live sonars as the earlier page wrote it: without the options of the newer ones. */
+const earlierLiveList = (html: string): string =>
+  html.replace(/<option value="(?:lvs2_|pinglive)[a-z_0-9]*">[^<]*<\/option>/g, "");
+
+/**
+ * A preset as the earlier page had it: the Blue Bottle figures of the nosecone
+ * (the dealer guide, which the earlier page rated 3) at confidence 3 again.
+ */
+const earlierPreset = (p: Preset): Preset => {
+  const dealer = (c: Preset["down"][number]): boolean =>
+    c.s === "bbm" &&
+    c.c === 2 &&
+    (c.src.startsWith("Blue Bottle Marine") || c.src === "Same dealer guide");
+  const earlier = (list: Preset["down"]): Preset["down"] =>
+    list.map((c) => (dealer(c) ? { ...c, c: 3 } : c));
+  return { ...p, down: earlier(p.down) };
+};
+
+/**
+ * The combination of two transducers as the earlier page made it, taken from
+ * the combination the page makes now (the one difference of the decision of
+ * 2026-12-02): a frequency both have is listed once, with the first one's
+ * figures and no mark, and the second one's row for it (one of the last rows of the list) is left out; the note
+ * ends with the earlier sentence. Nothing else is changed, so the recording
+ * still holds every other figure, label and order of the lists.
+ */
+function earlierCombination(first: string, second: string): Preset {
+  const p = combined(first, second);
+  const [a, b] = [primary(first), secondary(first, second)];
+  if (b === null) return p;
+  const unmarked = (c: Cone, short: string): string => c.f.replace(` (${short})`, "");
+  const key = (c: Cone, short: string): string =>
+    `${c.n || ""}|${unmarked(c, short).replace(/ CHIRP$/, "")}`;
+  const list = (rows: readonly Cone[]): Cone[] => {
+    const shared = new Set(
+      rows.filter((c) => !c.sec && c.f.endsWith(` (${a.short})`)).map((c) => key(c, a.short)),
+    );
+    return rows
+      .filter((c) => !(c.sec && shared.has(key(c, b.short))))
+      .map((c) => (c.sec || !shared.has(key(c, a.short)) ? c : { ...c, f: unmarked(c, a.short) }));
+  };
+  const note = p.note.endsWith(NOTE_SHARED)
+    ? `${p.note.slice(0, -NOTE_SHARED.length)}${NOTE_ADDED}`
+    : p.note;
+  return { ...p, note, cone: list(p.cone), down: list(p.down), side: list(p.side) };
+}
+
 /** The scenarios that choose transducers, and the two the others refer to. */
 const CHOSEN = index.scenarios
   .map((scenario) => scenario.name)
@@ -812,7 +1239,7 @@ describe("against the recorded page", () => {
     const chosen = (field: string) =>
       [...new Set(scenarios.map((s) => String(s.fields[field])))].sort();
     expect(chosen("img-p")).toEqual([...IMAGING_KEYS].sort());
-    expect(chosen("live-p")).toEqual([...LIVE_KEYS].sort());
+    expect(chosen("live-p")).toEqual([...EARLIER_LIVE_KEYS].sort());
     expect(chosen("ssalign")).toEqual(["center", "inner"]);
     expect(scenarios.filter((s) => s.fields["img-s"] !== "")).toHaveLength(7);
   });
@@ -831,7 +1258,10 @@ describe("against the recorded page", () => {
       ...secondaryView(first, second),
       ...liveView(first, live),
       ...namesView(namesOf(first, live)),
-      ...anglesView(combined(first, second), alignOf(null, scenario.seed?.v?.ssalign)),
+      ...anglesView(
+        earlierPreset(earlierCombination(first, second)),
+        alignOf(null, scenario.seed?.v?.ssalign),
+      ),
       ...liveAnglesView(livePreset(live)),
     };
 
@@ -846,11 +1276,13 @@ describe("against the recorded page", () => {
     });
 
     it.each([...KEYS])("leaves %s as the earlier page left it", (key) => {
-      const patch = view[key] ?? {};
+      const patch = { ...(view[key] ?? {}) };
+      if (key === "live-p" && patch.html !== undefined) patch.html = earlierLiveList(patch.html);
       const was = recorded(`${name}/${scheme}`, key) ?? {};
       expect(Object.keys(patch).length).toBeGreaterThan(0);
-      if (patch.html !== undefined) expectText(patch.html, was.html, asWritten);
-      if (patch.text !== undefined) expectText(patch.text, was.text, (text) => text);
+      // Three texts of the presets are put back as the recordings hold them (`earlier-wording.ts`).
+      if (patch.html !== undefined) expectText(asEarlier(patch.html), was.html, asWritten);
+      if (patch.text !== undefined) expectText(asEarlier(patch.text), was.text, (text) => text);
       if (patch.value !== undefined) expect(patch.value).toBe(was.value);
       if (patch.hidden !== undefined) expect(patch.hidden).toBe(was.hidden);
       expect(

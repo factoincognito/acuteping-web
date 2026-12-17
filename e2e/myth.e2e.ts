@@ -97,6 +97,9 @@ test.describe("the boat and rod reach", () => {
     await expect(page.locator('#reach-svg [data-part="border"]')).toHaveCount(1);
     await expect(page.locator('#reach-svg [data-zone="zone1"]')).toHaveCount(1);
     await expect(page.locator('#reach-svg [data-zone="zone2"]')).toHaveCount(1);
+    await expect(page.locator('#reach-svg [data-part="depth-line"]')).toHaveCount(1);
+    await expect(page.locator("#reach-svg")).toContainText("depth 10.0 m");
+    await expect(page.locator("#reach-svg")).toContainText("down: not to scale");
     await expect(page.locator("#reach-svg")).toContainText(
       "Zone 1: paper-fold error is the smaller",
     );

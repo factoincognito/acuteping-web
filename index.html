@@ -17,7 +17,7 @@ html,body{margin:0}
 /* Layout: one narrow phone column; Settings on top, then collapsible sections per sonar, shared tools, math and sources */
 :root {
   --bg: #eef2f1; --surface: #ffffff; --fg: #14201e; --muted: #56645f; --line: #c8d2cf;
-  --accent: #9a5a00; --accent-soft: #f5e7d0; --water: #2f6f86; --ground: #d9d2c3; --bad: #a8261d;
+  --accent: #985800; --accent-soft: #f5e7d0; --water: #2f6f86; --ground: #d9d2c3; --bad: #a8261d;
   --c2d: #2a78d6; --cds: #eb6834;
   --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #c98500; --s5: #d55181; --s6: #4a3aa7; --s7: #e34948; --s8: #008300;
   --font-display: 'Barlow Semi Condensed', 'Arial Narrow', 'Helvetica Neue', sans-serif;
@@ -655,7 +655,7 @@ details.sub:not([open]) > summary .lock + .star { margin-left: 0; }
           <div class="stepper"><button type="button" data-for="rrod" data-step="-0.1" aria-label="Decrease rod length">−</button><div class="box"><input id="rrod" type="text" inputmode="decimal" autocomplete="off" value="2.74" data-save><span class="unit">m</span></div><button type="button" data-for="rrod" data-step="0.1" aria-label="Increase rod length">+</button></div>
         </div>
         <p class="err" id="reach-err" hidden></p>
-        <svg class="fig" id="reach-svg" viewBox="0 0 320 190" role="img" aria-label="The boat seen from behind with the angler, the rod tip and the border between Zone 1 and Zone 2 on the bottom; to one scale across, depth not to scale"></svg>
+        <svg class="fig" id="reach-svg" viewBox="0 0 320 190" role="img" aria-label="The boat seen from behind with the angler, the rod tip and the border between Zone 1 and Zone 2 on the bottom; to one scale across, not to scale down, with the depth written in it"></svg>
         <dl class="compare" id="reach-res"></dl>
         <p class="note" id="reach-note" hidden></p>
         <p class="note" id="reach-cast" hidden></p>

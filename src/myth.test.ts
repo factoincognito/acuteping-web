@@ -607,9 +607,10 @@ describe("the reach of the rod tip, drawn", () => {
     expect(num(rig(3).html, "tip-drop", "x1")).toBe(tipOf(3));
   });
 
-  it("says that the depth is not drawn to scale and writes the tip's figure in the unit of the page", () => {
+  it("says that the picture is not to scale down and writes the tip's figure in the unit of the page", () => {
     const texts = textSpans(rig(10).html).map((t) => t.text);
-    expect(texts).toContain("depth not to scale");
+    expect(texts).toContain("down: not to scale");
+    expect(texts).not.toContain("depth not to scale");
     expect(texts).toContain("rod tip 3.7 m");
     expect(texts).toContain("border 7.5 m");
     const feet = textSpans(rig(10, imperial).html).map((t) => t.text);
@@ -634,6 +635,173 @@ describe("the reach of the rod tip, drawn", () => {
     expect(tag).toContain("seen from behind");
     expect(tag).toContain("Zone 1 and Zone 2");
     expect(tag).not.toContain("from above");
+  });
+
+  it("says in the label for screen readers that the picture is not to scale down and that the depth is written in it (SPEC 5.3)", () => {
+    const tag = /<svg[^>]*id="reach-svg"[^>]*>/.exec(MARKUP)?.[0] ?? "";
+    expect(tag).toContain("to one scale across, not to scale down");
+    expect(tag).toContain("the depth written in it");
+    expect(tag).not.toContain("depth not to scale");
+  });
+
+  describe("the depth in the picture (SPEC 5.3)", () => {
+    /** The attributes of the `<text>` whose text is this one, as the picture writes it (the text is escaped). */
+    function textTag(html: string, text: string): string {
+      const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const m = new RegExp(`<text ([^>]*)>${escaped}</text>`).exec(html);
+      if (!m) throw new Error(`no text ${text}`);
+      return m[1] ?? "";
+    }
+
+    it("draws a line in the left margin from the water line to the bottom, 1 px wide, in the foreground colour", () => {
+      const tag = element(rig(12).html, "depth-line");
+      expect(tag.startsWith("<line")).toBe(true);
+      expect([attr(tag, "x1"), attr(tag, "x2")]).toEqual([12, 12]);
+      expect([attr(tag, "y1"), attr(tag, "y2")]).toEqual([72, 132]);
+      expect(attrText(tag, "stroke")).toBe("var(--fg)");
+      expect(attrText(tag, "stroke-width")).toBe("1");
+    });
+
+    it("draws an arrowhead at each end, a filled triangle 5 px long and 6 px wide with its point on the water line and on the bottom line", () => {
+      const html = rig(12).html;
+      expect(points(html, "depth-top")).toEqual([
+        [9, 77],
+        [15, 77],
+        [12, 72],
+      ]);
+      expect(points(html, "depth-bottom")).toEqual([
+        [9, 127],
+        [15, 127],
+        [12, 132],
+      ]);
+      expect(fill(html, "depth-top")).toBe("var(--fg)");
+      expect(fill(html, "depth-bottom")).toBe("var(--fg)");
+    });
+
+    it("writes the depth in the unit of the page, 4 px in from the left end of the frame with its baseline 4 px above the bottom line, with the halo of the other labels", () => {
+      const m = textTag(rig(12).html, "depth 12.0 m");
+      expect(m).toContain('x="28"');
+      expect(m).toContain('y="128"');
+      expect(m).toContain('stroke="var(--surface)"');
+      expect(m).toContain('paint-order="stroke"');
+      expect(m).not.toContain("text-anchor");
+      const ft = textTag(rig(12, imperial).html, "depth 39.4 ft");
+      expect(ft).toContain('x="28"');
+      expect(ft).toContain('y="128"');
+    });
+
+    it("writes the depth in the label font at 10.5 px in the foreground colour (SPEC 5.3)", () => {
+      const tag = textTag(rig(12).html, "depth 12.0 m");
+      expect(tag).toContain('font-family="var(--font-data)"');
+      expect(tag).toContain('font-size="10.5"');
+      expect(tag).toContain('fill="var(--fg)"');
+      expect(tag).not.toContain("var(--muted)");
+    });
+
+    it("draws the text of the depth after every line of the picture, so that its halo clears the lines it crosses (SPEC 5.3)", () => {
+      for (const H of [0.5, 1, 12, 40]) {
+        const html = rig(H).html;
+        const at = html.indexOf("depth ");
+        expect(at).toBeGreaterThan(-1);
+        expect(html.lastIndexOf("<line")).toBeGreaterThan(-1);
+        expect(html.lastIndexOf("<line")).toBeLessThan(at);
+        expect(html.indexOf('data-part="tip-drop"')).toBeLessThan(at);
+        expect(html.indexOf('data-part="centreline"')).toBeLessThan(at);
+      }
+    });
+
+    it("escapes the text of the depth like every other text of the picture", () => {
+      const odd = { ...metric, m: () => '<i a="b">&' };
+      const r = reach(10, 3, 1, NINE_FEET);
+      if (!r) throw new Error("no reach");
+      const html = reachSvg(odd, 3, 1, r);
+      expect(html).toContain("depth &lt;i a=");
+      expect(html).not.toContain("depth <i ");
+    });
+
+    it("starts the text 5 px right of the border line when it would end past 5 px before the border and fits to the right of it", () => {
+      const html = rig(1).html;
+      const border = num(html, "border", "x1");
+      expect(border).toBeLessThan(28 + "depth 1.0 m".length * LABEL_CHAR_PX + 5);
+      const tag = textTag(html, "depth 1.0 m");
+      expect(tag).toContain(`x="${c2(border + 5)}"`);
+      expect(tag).toContain('y="128"');
+    });
+
+    it("follows the rule of the spec for every depth, rod, width and unit of a sweep: left unless it would run over the border and fits to its right", () => {
+      const wrong: string[] = [];
+      let moved = 0;
+      let stayed = 0;
+      for (const f of [metric, imperial]) {
+        for (let H = 0.5; H <= 60; H += 0.37) {
+          for (const [w, o, rod, p] of [
+            [3, 1, 2.74, 0],
+            [3, 1, 10, 0],
+            [30, 15, 10, 15],
+            [3, -1, 0.5, 1],
+          ] as const) {
+            const html = rig(H, f, w, o, rod, p).html;
+            const text = `depth ${f.m(H)}`;
+            const len = text.length * LABEL_CHAR_PX;
+            const border = num(html, "border", "x1");
+            const runsOver = 28 + len > border - 5;
+            const fitsRight = border + 5 + len <= 320 - 6;
+            const wantX = runsOver && fitsRight ? c2(border + 5) : 28;
+            if (wantX === 28) stayed += 1;
+            else moved += 1;
+            if (!textTag(html, text).includes(`x="${wantX}"`))
+              wrong.push(`${f.unit} depth ${H} width ${w} rod ${rod}: wanted x ${wantX}`);
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
+      expect(moved).toBeGreaterThan(20); // the sweep reaches both places
+      expect(stayed).toBeGreaterThan(20);
+    });
+
+    it("moves to the right of the border only while the text ends within 6 px of the right edge of the picture, to a tenth of a pixel", () => {
+      const long = { ...metric, m: () => "9".repeat(30) }; // the text "depth 999...", 36 characters, 226.8 px
+      const base = reach(10, 3, 1, NINE_FEET);
+      if (!base) throw new Error("no reach");
+      // The scale is 27.2 px to the metre from x = 24, so a Zone 1 of 2.136 m puts the border at 82.1 and 2.1434 m at 82.3,
+      // and the text ends at 314.0 when the border is at 82.2.
+      const fits = reachSvg(long, 3, 1, { ...base, zone1: 2.136 });
+      const border = num(fits, "border", "x1");
+      expect(border).toBe(82.1);
+      expect(textTag(fits, `depth ${"9".repeat(30)}`)).toContain(`x="${c2(border + 5)}"`);
+      const past = reachSvg(long, 3, 1, { ...base, zone1: 2.1434 });
+      expect(num(past, "border", "x1")).toBe(82.3);
+      expect(textTag(past, `depth ${"9".repeat(30)}`)).toContain('x="28"');
+    });
+
+    it("keeps the text at the left when it fits in neither place", () => {
+      const long = { ...metric, m: () => "9".repeat(30) };
+      const r = reach(10, 3, 1, NINE_FEET);
+      if (!r) throw new Error("no reach");
+      const html = reachSvg(long, 3, 1, r);
+      const border = num(html, "border", "x1");
+      const len = `depth ${"9".repeat(30)}`.length * LABEL_CHAR_PX;
+      expect(28 + len).toBeGreaterThan(border - 5); // it would run over the border
+      expect(border + 5 + len).toBeGreaterThan(314); // and does not fit to its right
+      expect(textTag(html, `depth ${"9".repeat(30)}`)).toContain('x="28"');
+    });
+
+    it("is drawn whenever the figure is drawn, once, and not when no figure is", () => {
+      for (const [H, w, o, rod, p] of [
+        [0.5, 3, 1, 2.74, 0],
+        [12, 3, 1, 2.74, 0],
+        [40, 30, 15, 10, -15],
+        [12000, 3, 1, 2.74, 0],
+      ] as const) {
+        const html = rig(H, metric, w, o, rod, p).html;
+        expect(elements(html, "depth-line").length).toBe(1);
+        expect(elements(html, "depth-top").length).toBe(1);
+        expect(elements(html, "depth-bottom").length).toBe(1);
+        expect(textTag(html, `depth ${metric.m(H)}`)).toContain('y="128"');
+      }
+      const empty = mythView({ settings: { dep: 0 }, local: localOf(), fmt: metric });
+      expect(empty["reach-svg"]).toEqual({ html: "" });
+    });
   });
 
   it("keeps the picture inside its frame for a deep Zone 1 and for a long rod", () => {
@@ -672,8 +840,8 @@ describe("the reach of the rod tip, drawn", () => {
       const r = reach(H, w, o, rod);
       if (!r) throw new Error("no reach");
       const spans = textSpans(reachSvg(f, w, o, r));
-      // The title, the rod tip, the border, the centreline, the transducer, the two zones and the note on the depth.
-      expect(spans.length).toBe(8);
+      // The title, the rod tip, the border, the centreline, the transducer, the two zones, the depth and the note on the scale down.
+      expect(spans.length).toBe(9);
       for (const t of spans) {
         if (t.start < 0 || t.end > 320)
           outside.push(`${f.unit} depth ${H} rod ${rod}: "${t.text}" ${t.start} to ${t.end}`);

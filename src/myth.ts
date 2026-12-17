@@ -223,6 +223,7 @@ const Y = {
   centreLabel: 106,
   borderLabel: 116,
   bottom: 132,
+  depthLabel: 128,
   zoneBar: 134,
   borderEnd: 146,
   keyOne: 158,
@@ -275,6 +276,13 @@ const REEL_MIN_TIP = FIGURE.reel.dx + FIGURE.reel.r + halfOf(FIGURE.reel.width);
 /** How far a guide's ring reaches from its centre: its radius and half its stroke. */
 const GUIDE_REACH = FIGURE.guide.r + halfOf(FIGURE.guide.width);
 
+/**
+ * The mark of the depth in the left margin (SPEC 5.3): the line's x, and each arrowhead's length and half width; and
+ * how far in from the left end of the frame the figure of the depth starts.
+ */
+const DEPTH_MARK = { x: 12, length: 5, half: 3 } as const;
+const DEPTH_TEXT_INSET = 4;
+
 /** How far the keel's end is from the centreline, of the half width of the boat. */
 const KEEL_SHARE = 0.6;
 
@@ -300,7 +308,7 @@ const c = (v: number): number => Math.round(v * 100) / 100;
  * bottom the border of Zone 1 and Zone 2 at 0.75 times the depth from the
  * transducer, with each zone marked and named by its rule. Across it is all to
  * one scale, in metres from the centreline; down the depth is not (see `Y`),
- * and the picture says so. The picture starts at the centreline, and at the far
+ * and the picture says so and writes the depth beside a line from the water line to the bottom. The picture starts at the centreline, and at the far
  * edge of the boat (so that the whole boat is drawn) when the transducer or the
  * angler is on the far side of it (SPEC 5.3.2).
  */
@@ -458,7 +466,29 @@ export function reachSvg(f: Formatter, width: number, offset: number, r: Reach):
   g += label(18, Y.keyOne, ZONE1_LABEL);
   g += `<rect data-part="key2" x="6" y="${Y.keyTwo - 8}" width="8" height="8" fill="var(--water)" opacity="0.8"/>`;
   g += label(18, Y.keyTwo, ZONE2_LABEL);
-  g += label(6, Y.note, "depth not to scale", "", "var(--muted)");
+  // The depth (SPEC 5.3): a line with an arrowhead at each end in the left margin, from the water line to
+  // the bottom, and its figure in the water above the bottom. The figure starts at the left of the frame, or to the
+  // right of the border when it would run over the border and fits to the right of it.
+  const depthLine = DEPTH_MARK.x;
+  g += line(
+    "depth-line",
+    depthLine,
+    Y.water,
+    depthLine,
+    Y.bottom,
+    'stroke="var(--fg)" stroke-width="1"',
+  );
+  const arrowTip = (part: string, tipY: number, baseY: number): string =>
+    `<polygon data-part="${part}" points="${depthLine - DEPTH_MARK.half},${baseY} ${depthLine + DEPTH_MARK.half},${baseY} ${depthLine},${tipY}" fill="var(--fg)"/>`;
+  g += arrowTip("depth-top", Y.water, Y.water + DEPTH_MARK.length);
+  g += arrowTip("depth-bottom", Y.bottom, Y.bottom - DEPTH_MARK.length);
+  const depthText = `depth ${f.m(r.depth)}`;
+  const depthWidth = depthText.length * LABEL_CHAR_PX;
+  const depthAtLeft = x0 + DEPTH_TEXT_INSET;
+  const depthRuns = depthAtLeft + depthWidth > border - 5;
+  const depthToRight = depthRuns && border + 5 + depthWidth <= LABEL_LIMIT;
+  g += label(depthToRight ? border + 5 : depthAtLeft, Y.depthLabel, depthText, halo);
+  g += label(6, Y.note, "down: not to scale", "", "var(--muted)");
   return g;
 }
 

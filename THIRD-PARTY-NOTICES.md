@@ -44,6 +44,8 @@ Release check, 0.4.0 (2026-12-14): the dependencies are those of 0.2.0. `package
 
 Release check, 0.4.1 (2026-12-16): the dependencies are those of 0.4.0. `package.json` and `package-lock.json` differ from the files of the tag `v0.4.0` of the development repository only in the `version` of the root package (in the lock file in its two places) (compared with `jq` after deleting the version fields).
 
+Release check, 0.4.2 (2026-12-17): the dependencies are those of 0.4.1. `package.json` and `package-lock.json` differ from the files of the tag `v0.4.1` of the development repository only in the `version` of the root package (in the lock file in its two places) (compared with `jq` after deleting the version fields).
+
 Replay build check (2026-12-04): the replay build of the page adds no dependency. `package.json` differs from `main` only in two scripts, `build:replay` (`vite build --mode replay --outDir dist-replay`, the same `vite` and plugins of the table) and `test:e2e` (it runs `build:replay` too); `package-lock.json` is unchanged. `dist-replay/index.html` is a test build that is never shipped.
 
 Preview build check (2026-12-06): the preview build of the page, which has every feature that the released page does not, adds no dependency. `package.json` differs from `main` only in two scripts: `build:replay` is now `build:preview` (`vite build --mode preview --outDir dist-preview`, the same `vite` and plugins of the table) and `test:e2e` runs it; `package-lock.json` is unchanged. `dist-preview/index.html` is a test build that is never shipped.

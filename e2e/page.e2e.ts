@@ -134,7 +134,11 @@ test("resolves every custom property of the style to the value the earlier page 
   colorScheme,
 }) => {
   await page.goto("/");
-  const theme = recording("all-open", colorScheme === "dark" ? "dark" : "light").scenario.theme;
+  const earlier = recording("all-open", colorScheme === "dark" ? "dark" : "light").scenario.theme;
+  // The one colour the page deliberately does not keep from the earlier page: the light accent is a little darker,
+  // so that the accent reaches 4.5 to 1 on its soft background (`src/contrast.test.ts`). The dark one is unchanged.
+  const changed: Record<string, string> = colorScheme === "dark" ? {} : { "--accent": "#985800" };
+  const theme = { ...earlier, ...changed };
   const resolved = await page.evaluate((names) => {
     const style = getComputedStyle(document.documentElement);
     return Object.fromEntries(names.map((name) => [name, style.getPropertyValue(name).trim()]));

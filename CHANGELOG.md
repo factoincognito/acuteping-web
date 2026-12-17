@@ -3,6 +3,16 @@
 What a visitor to the acuteping page can see changed in each release of this
 repository, newest first.
 
+## 0.4.2 - 2026-12-17
+
+- The reach picture shows the depth: an arrow at its left edge from the water
+  line to the bottom and the depth written above the bottom, in the unit of
+  the page. The note under it now says "down: not to scale", and the
+  description of the picture for screen readers says that the depth is
+  written in it.
+- The orange accent colour of the light colour scheme is a little darker, so
+  that the e-mail link in the warning above the beam angles is easier to read.
+
 ## 0.4.1 - 2026-12-16
 
 - The reach picture refuses a rod longer than 10 m and a boat wider than 30

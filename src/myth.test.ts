@@ -662,7 +662,7 @@ describe("the reach of the rod tip, drawn", () => {
     // A sweep of depths and rods, so that the tip falls on every part of the picture.
     for (const f of [metric, imperial]) {
       for (let H = 1; H <= 60; H += 0.7) {
-        for (const rod of [0.5, 1.5, 2.74, 4, 6, 9, 12]) cases.push([f, H, 3, 1, rod]);
+        for (const rod of [0.5, 1.5, 2.74, 4, 6, 9, 10]) cases.push([f, H, 3, 1, rod]);
       }
       // Deep water, up to the 12 000 m the depth field accepts, where the border is figures of four and five digits.
       for (const H of [100, 999.9, 5000, 12000]) cases.push([f, H, 3, 1, NINE_FEET]);
@@ -688,8 +688,16 @@ const c2 = (v: number): number => Math.round(v * 100) / 100;
 
 /** The picture for a rod tip `tip` metres out of an angler on the centreline, at one pixel to the metre: the angler's x is 24 and the tip's is 24 + tip. */
 function onePixel(tip: number): string {
-  const r = reach(272, 2, 0, tip);
-  if (!r) throw new Error("no reach");
+  // A tip of up to 100 m is a layout case, not a rod the panel takes (10 m at most), so the reach is made by hand.
+  const base = reach(272, 2, 0, 1);
+  if (!base) throw new Error("no reach");
+  const r = {
+    ...base,
+    tip,
+    beyond: Math.max(0, base.zone1 - tip),
+    under: base.zone1 <= tip,
+    until: tip / (base.zone1 / base.depth),
+  };
   return reachSvg(metric, 2, 0, r);
 }
 
@@ -999,7 +1007,7 @@ describe("the angler and the rod", () => {
   it("keeps that for every depth and rod of a fine sweep, and leaves the text inside the frame", () => {
     const outside: string[] = [];
     for (let H = 1; H <= 60; H += 0.7) {
-      for (const rod of [0.5, 1.5, 2.74, 4, 6, 9, 12]) {
+      for (const rod of [0.5, 1.5, 2.74, 4, 6, 9, 10]) {
         const html = rig(H, metric, 3, 1, rod).html;
         const t = num(html, "tip", "cx");
         for (const part of ["handle", "rod", "guide", "reel"]) {
@@ -1259,10 +1267,12 @@ describe("what the view writes", () => {
   });
 });
 
-describe("a reach that the picture cannot draw", () => {
+describe("the limits of the reach panel: a boat up to 30 m wide and a rod up to 10 m", () => {
   const MAX = Number.MAX_VALUE;
-  const TOO_LARGE =
-    "The boat width, the positions and the rod length are too large to draw together.";
+  const WIDTH_M = "Enter a boat width of 30 m or less.";
+  const WIDTH_FT = "Enter a boat width of 98 ft or less.";
+  const ROD_M = "Enter a rod length of 10 m or less.";
+  const ROD_FT = "Enter a rod length of 32 ft or less.";
 
   /** Every text and every piece of markup a view writes, for a search for what must not be there. */
   function written(view: SectionView): string {
@@ -1271,44 +1281,81 @@ describe("a reach that the picture cannot draw", () => {
       .join("\n");
   }
 
-  function viewOf(H: number, rbw: number, rof: number, rtp: number, rrod: number): SectionView {
+  function viewOf(
+    H: number,
+    rbw: number,
+    rof: number,
+    rtp: number,
+    rrod: number,
+    fmt: Formatter = metric,
+  ): SectionView {
     return mythView({
       settings: { dep: H },
       local: { ssR: 20, rbw, rtp, rof, rrod },
-      fmt: metric,
+      fmt,
     });
   }
 
-  it("draws the largest finite rod on a boat of the usual size, with no NaN and no Infinity", () => {
-    const view = viewOf(10, 3, 1, 0, MAX);
+  it("accepts the largest boat and the longest rod, and draws them with no NaN and no Infinity", () => {
+    expect(reachError(30, 15, 10, -15)).toBe("");
+    const view = viewOf(10, 30, 15, -15, 10);
     expect(view["reach-err"]).toEqual({ text: "", hidden: true });
     expect(view["reach-svg"]?.html).toContain('data-part="torso"');
     expect(written(view)).not.toMatch(/NaN|Infinity/);
   });
 
-  it("gives a message and no figure for the widest boat with the largest rod, whose sum is not a number", () => {
-    // The offset and the position are each within half the width of the boat, so they may be as large as MAX / 2:
-    // offset + rod is then Infinity, and the figure had NaN in its attributes.
-    expect(reachError(MAX, MAX / 2, MAX, MAX / 2)).toBe(TOO_LARGE);
-    expect(reach(10, MAX, MAX / 2, MAX, MAX / 2)).toBeNull();
-    const view = viewOf(10, MAX, MAX / 2, MAX / 2, MAX);
-    expect(view["reach-err"]).toEqual({ text: TOO_LARGE, hidden: false });
+  it("refuses a boat wider than 30 m, in metres and in whole feet rounded down", () => {
+    expect(reachError(30.001, 0, 2)).toBe(WIDTH_M);
+    expect(reachError(30.001, 0, 2, 0, "m")).toBe(WIDTH_M);
+    expect(reachError(30.001, 0, 2, 0, "ft")).toBe(WIDTH_FT);
+    const view = viewOf(10, 31, 0, 0, 2);
+    expect(view["reach-err"]).toEqual({ text: WIDTH_M, hidden: false });
     expect(view["reach-svg"]).toEqual({ html: "" });
     expect(view["reach-res"]).toEqual({ html: "" });
-    expect(written(view)).not.toMatch(/NaN|Infinity/);
+    expect(viewOf(10, 31, 0, 0, 2, imperial)["reach-err"]).toEqual({
+      text: WIDTH_FT,
+      hidden: false,
+    });
   });
 
-  it("gives a message when the sum is a number but the picture could not be laid out", () => {
-    // 1e300 wide, offset and position 5e299, the largest rod: the sum of the offset and the rod is MAX, but the
-    // width of the picture, from the far edge of the boat to the tip, is not a number.
-    const view = viewOf(10, 1e300, -5e299, 5e299, MAX);
-    expect(view["reach-err"]).toEqual({ text: TOO_LARGE, hidden: false });
+  it("refuses a rod longer than 10 m, in metres and in whole feet rounded down", () => {
+    expect(reachError(3, 1, 10.001)).toBe(ROD_M);
+    expect(reachError(3, 1, 10.001, 0, "ft")).toBe(ROD_FT);
+    const view = viewOf(10, 3, 1, 0, 11);
+    expect(view["reach-err"]).toEqual({ text: ROD_M, hidden: false });
     expect(view["reach-svg"]).toEqual({ html: "" });
-    expect(written(view)).not.toMatch(/NaN|Infinity/);
+    expect(view["reach-res"]).toEqual({ html: "" });
+    expect(viewOf(10, 3, 1, 0, 11, imperial)["reach-err"]).toEqual({ text: ROD_FT, hidden: false });
+  });
+
+  it("names the figure it accepts: 98 ft of boat and 32 ft of rod are within the limits", () => {
+    expect(reachError(98 * 0.3048, 0, 32 * 0.3048)).toBe("");
+  });
+
+  it("still names the first field that fails: a width of 0 or above 30 m before the positions and the rod", () => {
+    expect(reachError(0, 0, 11)).toBe("The boat width must be a number above 0.");
+    expect(reachError(40, 25, 11)).toBe(WIDTH_M);
+    expect(reachError(3, 1.6, 11)).toBe(
+      "The standing offset cannot be more than half the boat width.",
+    );
+    expect(reachError(3, 1, 0)).toBe("The rod length must be a number above 0.");
+  });
+
+  it("gives the width message before any message of the positions, and the rod message for a rod of the largest number", () => {
+    expect(reachError(40, 0, 2, Number.NaN)).toBe(WIDTH_M);
+    expect(reachError(40, 0, 2, 25)).toBe(WIDTH_M);
+    expect(reachError(40, Number.NaN, 2)).toBe(WIDTH_M);
+    // A rod whose tip is past 1.35e308 m on a usual boat: the message, no figure, and no "none" in a row.
+    expect(reachError(3, 1, MAX)).toBe(ROD_M);
+    expect(reachError(3, 1, MAX, 0, "ft")).toBe(ROD_FT);
+    const view = viewOf(10, 3, 1, 0, MAX);
+    expect(view["reach-err"]).toEqual({ text: ROD_M, hidden: false });
+    expect(view["reach-svg"]).toEqual({ html: "" });
+    expect(view["reach-res"]).toEqual({ html: "" });
   });
 
   it("writes no NaN and no Infinity for any mix of the largest values, and a message whenever it draws no figure", () => {
-    const sizes = [0.5, 3, 1e100, 1e300, MAX / 2, MAX];
+    const sizes = [0.5, 3, 30, 31, 1e100, 1e300, MAX / 2, MAX];
     const shares = [-0.5, 0, 0.5];
     const gaps: string[] = [];
     let drawn = 0;
@@ -1316,13 +1363,15 @@ describe("a reach that the picture cannot draw", () => {
       for (const w of sizes) {
         for (const so of shares) {
           for (const sp of shares) {
-            for (const rod of sizes) {
+            for (const rod of [0.5, 3, 10, 11, 1e300, MAX]) {
               const view = viewOf(H, w, so * w, sp * w, rod);
               const html = view["reach-svg"]?.html ?? "";
               const name = `H=${H} w=${w} offset=${so * w} position=${sp * w} rod=${rod}`;
               if (/NaN|Infinity/.test(written(view))) gaps.push(`${name}: NaN or Infinity`);
               else if (html === "" && view["reach-err"]?.text === "")
                 gaps.push(`${name}: no figure, no message`);
+              else if (html !== "" && (w > 30 || rod > 10))
+                gaps.push(`${name}: drawn over a limit`);
               if (html !== "") drawn += 1;
             }
           }
@@ -1335,46 +1384,19 @@ describe("a reach that the picture cannot draw", () => {
 
   it("writes no NaN and no Infinity for a depth far past the limit of Settings, which has its own message", () => {
     for (const H of [1e300, MAX]) {
-      for (const view of [viewOf(H, 3, 1, 0, 2.74), viewOf(H, MAX, MAX / 2, MAX / 4, 1)]) {
+      for (const view of [viewOf(H, 3, 1, 0, 2.74), viewOf(H, 30, 15, 7, 10)]) {
         expect(written(view)).not.toMatch(/NaN|Infinity/);
       }
     }
   });
 
-  it("draws no figure when the fields add up but the depth added to them does not, and writes no NaN and no Infinity", () => {
-    // The fields alone add up to 1e308, so reachError has no message; with the depth of 1.8e308 the border of Zone 1
-    // lies past the largest number, and the picture would add it to the position.
-    expect(reachError(1e308, 0, 1, 5e307)).toBe("");
-    expect(reach(MAX, 1e308, 0, 1, 5e307)).toBeNull();
-    const view = viewOf(MAX, 1e308, 0, 5e307, 1);
+  it("draws no figure when the fields are within the limits but the depth added to them is past the largest number", () => {
+    expect(reach(MAX, 30, 15, 10, -15)).toBeNull();
+    const view = viewOf(MAX, 30, 15, -15, 10);
     expect(view["reach-svg"]).toEqual({ html: "" });
     expect(written(view)).not.toMatch(/NaN|Infinity/);
     // The same fields with a depth of the page's own size are drawn.
-    expect(reach(10, 1e308, 0, 1, 5e307)).not.toBeNull();
-  });
-
-  it("counts half the boat width: the widest boat, an offset of -1 and the largest rod add up past the largest number", () => {
-    // With half the width left out the sum is 1 + MAX, which is MAX, a number, and the figure had NaN in its
-    // attributes. With it the sum is 1.5 * MAX + 1, which is not a number.
-    expect(reachError(MAX, -1, MAX)).toBe(TOO_LARGE);
-    expect(reach(10, MAX, -1, MAX)).toBeNull();
-    const view = viewOf(10, MAX, -1, 0, MAX);
-    expect(view["reach-err"]).toEqual({ text: TOO_LARGE, hidden: false });
-    expect(view["reach-svg"]).toEqual({ html: "" });
-    expect(view["reach-res"]).toEqual({ html: "" });
-    expect(written(view)).not.toMatch(/NaN|Infinity/);
-  });
-
-  it("counts the standing offset: half the widest boat as offset, a position of -1 and half the largest rod add up past the largest number", () => {
-    // With the offset left out the sum is MAX / 2 + 1 + MAX / 2, which is MAX, a number, and the figure had NaN in
-    // its attributes. With it the sum is 1.5 * MAX + 1, which is not a number.
-    expect(reachError(MAX, MAX / 2, MAX / 2, -1)).toBe(TOO_LARGE);
-    expect(reach(10, MAX, MAX / 2, MAX / 2, -1)).toBeNull();
-    const view = viewOf(10, MAX, MAX / 2, -1, MAX / 2);
-    expect(view["reach-err"]).toEqual({ text: TOO_LARGE, hidden: false });
-    expect(view["reach-svg"]).toEqual({ html: "" });
-    expect(view["reach-res"]).toEqual({ html: "" });
-    expect(written(view)).not.toMatch(/NaN|Infinity/);
+    expect(reach(10, 30, 15, 10, -15)).not.toBeNull();
   });
 
   it("is reached by typing: texts of 308 and 309 digits are numbers of the fields, and the saved state hands over the same texts", () => {
@@ -1392,7 +1414,7 @@ describe("a reach that the picture cannot draw", () => {
       expect(restoreField({ [id as string]: text }, id as string, false)).toEqual({ value: text });
     }
     const view = viewOf(10, fieldNumber(width), fieldNumber(offset), 0, fieldNumber(rod));
-    expect(view["reach-err"]).toEqual({ text: TOO_LARGE, hidden: false });
+    expect(view["reach-err"]).toEqual({ text: WIDTH_M, hidden: false });
     expect(written(view)).not.toMatch(/NaN|Infinity/);
   });
 });

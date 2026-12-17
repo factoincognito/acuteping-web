@@ -139,6 +139,62 @@ test.describe("with Signal K chosen", () => {
     await expect(speedBox(page)).toHaveAttribute("data-ro", "live");
   });
 
+  // The speed box holds the unit select as well as the value and the note, so at a phone's width the note has no room
+  // beside them (about 120 px of the 375): there the note is a line of its own, inside the box, right-aligned; at a
+  // desktop's width it stays beside the value (docs/design/live-data-providers.md 1, the drawing's B and C).
+  test("the note of the speed box fits inside the box: a line of its own at a phone's width, beside the value at a desktop's", async ({
+    page,
+    standIn,
+  }) => {
+    await standIn.serve();
+    await lab(page);
+    const narrow = (page.viewportSize()?.width ?? 0) < 480;
+    const geometry = () =>
+      page.evaluate(() => {
+        const rect = (id: string) => {
+          const r = (document.getElementById(id) as HTMLElement).getBoundingClientRect();
+          return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+        };
+        const note = document.getElementById("sog-ro-note") as HTMLElement;
+        return {
+          box: rect("sog-stepper"),
+          value: rect("sog-ro-value"),
+          note: rect("sog-ro-note"),
+          unit: rect("sogu"),
+          noteOverflows: note.scrollWidth > note.clientWidth,
+        };
+      });
+    const check = async (below: boolean) => {
+      const g = await geometry();
+      expect(g.noteOverflows).toBe(false);
+      for (const part of [g.value, g.note, g.unit]) {
+        expect(part.left).toBeGreaterThanOrEqual(g.box.left - 0.5);
+        expect(part.right).toBeLessThanOrEqual(g.box.right + 0.5);
+      }
+      if (below) {
+        // the value and the unit select share the first line, the note is the second
+        expect(g.note.top).toBeGreaterThanOrEqual(g.value.bottom - 0.5);
+        expect(g.note.top).toBeGreaterThanOrEqual(g.unit.bottom - 0.5);
+        expect(g.unit.top).toBeLessThan(g.value.bottom);
+      } else expect(g.note.top).toBeLessThan(g.value.bottom);
+      expect(g.note.bottom - g.note.top).toBeLessThan(20); // one line of the note's text
+    };
+    await bind(page, "sog");
+    await expect(page.locator("#sog-ro-note")).toHaveText("Signal K · not connected");
+    await check(narrow);
+    await commit(page, AT);
+    const c = await theConnection(standIn);
+    c.send(delta({ [SPEED_PATH]: 0 }));
+    await expect(page.locator("#sog-ro-note")).toHaveText(/^Signal K · \d+ s ago$/);
+    await check(narrow);
+    // The edge of the media query: 479 px is a phone's layout, 480 px a desktop's.
+    const height = page.viewportSize()?.height ?? 800;
+    await page.setViewportSize({ width: 479, height });
+    await check(true);
+    await page.setViewportSize({ width: 480, height });
+    await check(false);
+  });
+
   test("the typed value is kept, and is never used while Signal K is the source", async ({
     page,
     standIn,

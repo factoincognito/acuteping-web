@@ -4572,8 +4572,11 @@ describe("what one ping draws on the screen", () => {
     expect(label).toContain("ping 3");
     expect(label).toContain("fish");
     expect(label).toContain("first bottom echo");
+    expect(label).toMatch(
+      /when there is a fish in the beam and its shadow falls within the range$/,
+    );
     expect(markup).toMatch(
-      /id="ls-scr"[^>]*><\/svg>\s*<p class="hint">Each row is one ping, the boat moving on between them; bright is a strong echo, dark is none\.<\/p>/,
+      /id="ls-scr"[^>]*><\/svg>\s*<p class="hint">Each row is one ping; bright is a strong echo, dark is none\.<\/p>/,
     );
   });
 

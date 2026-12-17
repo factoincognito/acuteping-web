@@ -3,6 +3,16 @@
 What a visitor to the acuteping page can see changed in each release of this
 repository, newest first.
 
+## 0.4.1 - 2026-12-16
+
+- The reach picture refuses a rod longer than 10 m and a boat wider than 30
+  m, with a message that names the limit in the unit of the page.
+- The help picture for a speed of 0 says that the speed is 0.
+- The text under the ping picture no longer says that the boat moves on
+  between the pings, and the description of the picture for screen readers
+  says that the dashed outline of the shadow is drawn when there is a fish in
+  the beam and its shadow falls within the range.
+
 ## 0.4.0 - 2026-12-14
 
 - Presets: Garmin LiveScope 2 (Forward, Down and Perspective modes), Accuphy

@@ -267,7 +267,9 @@ const HELP: Readonly<Record<string, Topic>> = {
         110,
         c.noSpeed
           ? `${NO_DATA}; the picture shows ${every}`
-          : `${c.fmt.fmt(c.a.sog)} ${speedLabel(c.a.sogu)} = ${every}`,
+          : c.a.ms === 0
+            ? `Speed is 0; the picture shows ${every}`
+            : `${c.fmt.fmt(c.a.sog)} ${speedLabel(c.a.sogu)} = ${every}`,
         "middle",
         "var(--fg)",
         12,

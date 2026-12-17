@@ -9,6 +9,7 @@
 import { createFormatter, escText } from "./format";
 import { sketchFrame } from "./sidescan";
 import type { ElementPatch, Formatter, SectionLocal, SectionView, Settings } from "./types";
+import { METRES_PER_FOOT } from "./units";
 
 /** The elements `mythView` writes, by id. */
 export const MYTH_KEYS = [
@@ -119,13 +120,38 @@ export interface Reach {
   readonly until: number;
 }
 
+/** The longest rod the reach panel takes, in metres. */
+export const MAX_ROD = 10;
+
+/** The widest boat the reach panel takes, in metres. */
+export const MAX_BOAT_WIDTH = 30;
+
+/**
+ * A limit in metres as the page words it in a message: `10 m`, or `32 ft` (whole feet, rounded down, so that
+ * the figure named is accepted) for the unit `ft`.
+ */
+function limitText(metres: number, unit: string): string {
+  const shown = unit === "ft" ? Math.floor(metres / METRES_PER_FOOT) : metres;
+  return `${shown.toLocaleString("en-US")} ${unit}`;
+}
+
 /**
  * The message of the first field of the reach that fails, in the order of the panel, or an empty text. The
- * standing offset and the transducer's position are each within half the boat width of the centreline, on
- * either side. The transducer is on the centreline unless it is given.
+ * boat is at most `MAX_BOAT_WIDTH` wide and the rod at most `MAX_ROD` long, so that the sums of the picture are
+ * always numbers. The standing offset and the transducer's position are each within half the boat width of the
+ * centreline, on either side. The transducer is on the centreline unless it is given. The unit is the one of
+ * the page, for the limits in a message.
  */
-export function reachError(width: number, offset: number, rod: number, transducer = 0): string {
+export function reachError(
+  width: number,
+  offset: number,
+  rod: number,
+  transducer = 0,
+  unit = "m",
+): string {
   if (!(width > 0) || !finite(width)) return "The boat width must be a number above 0.";
+  if (width > MAX_BOAT_WIDTH)
+    return `Enter a boat width of ${limitText(MAX_BOAT_WIDTH, unit)} or less.`;
   if (!finite(transducer)) return "The transducer position must be a number.";
   if (Math.abs(transducer) > width / 2) {
     return "The transducer position cannot be more than half the boat width from the centreline.";
@@ -135,13 +161,9 @@ export function reachError(width: number, offset: number, rod: number, transduce
     return "The standing offset cannot be more than half the boat width.";
   }
   if (!(rod > 0) || !finite(rod)) return "The rod length must be a number above 0.";
-  if (!finite(extent(width, offset, rod, transducer, 0))) return TOO_LARGE;
+  if (rod > MAX_ROD) return `Enter a rod length of ${limitText(MAX_ROD, unit)} or less.`;
   return "";
 }
-
-/** The message for fields that are each a number but whose sum the picture cannot draw. */
-const TOO_LARGE =
-  "The boat width, the positions and the rod length are too large to draw together.";
 
 /**
  * The sum of the lengths that the picture adds to one another, each taken as large as it can be: half the
@@ -564,7 +586,7 @@ export function mythView(input: MythInput): SectionView {
   const offset = localNumber(local, FIELD_OFFSET);
   const rod = localNumber(local, FIELD_ROD);
   const g = finite(H) && H > 0 ? fold(H, R) : null;
-  const message = reachError(width, offset, rod, transducer);
+  const message = reachError(width, offset, rod, transducer, f.unit);
   const r = reach(H, width, offset, rod, transducer);
   return {
     "sketch-myth": { html: g ? foldPath(H, R) : "" },

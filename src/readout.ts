@@ -22,12 +22,11 @@ export function speedText(ms: number, sogu: string, f?: Formatter): string {
   const speed = speedFromMs(ms, sogu);
   const digits = (n: number, places: number): string => (f ? f.num(n, places) : n.toFixed(places));
   // Below 1 three decimals; from 1 up a tenth, trailing zero kept. A speed above 0 is never
-  // shown as 0: what three decimals would write as 0.000 reads "< 0.001" (3.3).
-  if (speed < 1) {
-    return Math.round(speed * 1000) === 0
-      ? `< ${digits(0.001, 3)} ${unit}`
-      : `${digits(speed, 3)} ${unit}`;
-  }
+  // shown as 0: what three decimals would write as 0.000 reads "< 0.001" (3.3). What three
+  // decimals would round up to 1.000 is a speed of 1, so it gets the tenth of a speed from 1 up.
+  const thousandths = Math.round(speed * 1000);
+  if (thousandths === 0) return `< ${digits(0.001, 3)} ${unit}`;
+  if (thousandths < 1000) return `${digits(speed, 3)} ${unit}`;
   return `${digits(speed, 1)} ${unit}`;
 }
 

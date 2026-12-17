@@ -58,6 +58,18 @@ describe("speedText", () => {
     expect(speedText(knots(0.9994), "kn")).toBe("0.999 kn");
   });
 
+  test("a speed that three decimals would round up to 1.000 reads 1.0, a tenth as from 1 up (3.3)", () => {
+    expect(speedText(knots(0.9995), "kn")).toBe("1.0 kn");
+    expect(speedText(knots(0.9996), "kn")).toBe("1.0 kn");
+    expect(speedText(knots(0.99999), "kn")).toBe("1.0 kn");
+    expect(speedText(0.9996 / 3.6, "km/h")).toBe("1.0 km/h");
+    expect(speedText(0.9996 / 2.2369362920544, "mph")).toBe("1.0 mph");
+    expect(speedText(knots(0.9996), "kn", SV)).toBe("1,0 kn");
+    // The speeds around it keep their rule.
+    expect(speedText(knots(0.9994), "kn")).toBe("0.999 kn");
+    expect(speedText(knots(1.04), "kn")).toBe("1.0 kn");
+  });
+
   test("a non-zero speed that three decimals would show as 0.000 reads < 0.001, never 0", () => {
     expect(speedText(0.0001, "kn")).toBe("< 0.001 kn");
     expect(speedText(knots(0.0004), "kn")).toBe("< 0.001 kn");

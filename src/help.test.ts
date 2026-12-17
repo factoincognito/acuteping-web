@@ -703,7 +703,9 @@ const SETTING: Readonly<Record<string, readonly string[]>> = {
   ],
   zero: [
     "5492821a:1593",
-    "c68f2f09:1958",
+    // The picture of the speed: changed on purpose (2026-12-15), it no longer reads
+    // "0.00 kn = 1.00 m every second" but "Speed is 0; the picture shows 1.00 m every second".
+    "4784db0a:1978",
     "7371a054:2579",
     "47465332:1543",
     "742ab914:1294",
@@ -1964,6 +1966,22 @@ describe("the picture of the speed with no data from a provider", () => {
     const said = text(helpPicture("sog", "sog", nodata));
     expect(said).toContain("No data; the picture shows 1.00 m every second");
     expect(said).not.toContain("kn =");
+  });
+
+  it("says Speed is 0, with the example it draws, for a typed 0 and for a live 0, never 0 kn = 1.00 m", () => {
+    const zero = inputOf({ ...fields, sog: "0" }, "en-US");
+    const typedZero = text(helpPicture("sog", "sog", zero));
+    expect(typedZero).toContain("Speed is 0; the picture shows 1.00 m every second");
+    expect(typedZero).not.toContain("kn =");
+    const liveZero = { ...zero, sources: { depth: "settings", sog: "live" } } as const;
+    expect(text(helpPicture("sog", "sog", liveZero))).toContain(
+      "Speed is 0; the picture shows 1.00 m every second",
+    );
+    // In km/h too: the example is the same metre a second.
+    const kmh = inputOf({ ...fields, sog: "0", sogu: "km/h" }, "en-US");
+    expect(text(helpPicture("sog", "sog", kmh))).toContain(
+      "Speed is 0; the picture shows 1.00 m every second",
+    );
   });
 
   it("keeps today's text for a live speed, a typed one, and a call without sources", () => {

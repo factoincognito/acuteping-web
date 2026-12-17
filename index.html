@@ -88,6 +88,13 @@ details.sec[open] > summary::after { transform: rotate(-135deg); margin-top: 4px
 .stepper[data-sourced="1"] .box { justify-content: space-between; gap: 0.5rem; min-height: 48px; padding-inline: 0.8rem; border-inline: 0; cursor: default; }
 .stepper[data-sourced="1"] .ro-value { display: inline; font-size: 1.2rem; white-space: nowrap; }
 .stepper[data-sourced="1"] .ro-note { display: inline; flex: 1 1 0; min-width: 0; text-align: right; color: var(--muted); font-size: 0.78rem; }
+@media (max-width: 479px) {
+  /* The speed box holds the unit select as well, so the note has no room beside the value: it is a line of its own. */
+  #sog-stepper[data-sourced="1"] .box { flex-wrap: wrap; align-content: center; padding-block: 0.4rem; row-gap: 0.1rem; }
+  #sog-stepper[data-sourced="1"] .ro-value { flex: 1 1 auto; }
+  #sog-stepper[data-sourced="1"] select { order: 1; }
+  #sog-stepper[data-sourced="1"] .ro-note { order: 2; flex: 1 0 100%; }
+}
 .stepper[data-ro="nodata"] .ro-value { color: var(--muted); }
 /* feature:signalk begin */
 .sk-line { display: flex; align-items: baseline; gap: 0.5rem; margin: 0; font-size: 0.85rem; overflow-wrap: anywhere; }
@@ -545,8 +552,8 @@ details.sub:not([open]) > summary .lock + .star { margin-left: 0; }
         <svg class="fig" id="ls-svg" viewBox="0 0 340 220" role="img" aria-label="A beam lighting the bottom, with the shadows cast by a fish and the bottom's shape"></svg>
         <div class="legend" id="ls-leg"></div>
         <p class="figt">What one ping draws on the screen, by distance from the transducer</p>
-        <svg class="fig" id="ls-scr" viewBox="0 0 380 178" role="img" aria-label="Five consecutive pings, one under the other as one continuous view, named ping 1 to ping 5, each showing the strength of the echo from the transducer outwards, right side only; a coloured vertical line marks the first bottom echo; ping 3, in the middle, is the one with the fish, outlined, and its shadow, in a dashed outline, when there is a fish in the beam"></svg>
-        <p class="hint">Each row is one ping, the boat moving on between them; bright is a strong echo, dark is none.</p>
+        <svg class="fig" id="ls-scr" viewBox="0 0 380 178" role="img" aria-label="Five consecutive pings, one under the other as one continuous view, named ping 1 to ping 5, each showing the strength of the echo from the transducer outwards, right side only; a coloured vertical line marks the first bottom echo; ping 3, in the middle, is the one with the fish, outlined, and its shadow, in a dashed outline, when there is a fish in the beam and its shadow falls within the range"></svg>
+        <p class="hint">Each row is one ping; bright is a strong echo, dark is none.</p>
         <dl class="results" id="ls-res"></dl>
         <p class="hint">A generic beam, not a specific transducer: the low one lights from 6° to 60° below horizontal, the steep one from 55° straight down, both out to 5 × the depth. Brightness follows how squarely the sound hits the surface; real returns also depend on what the bottom is made of. The fish is 12% of the depth long, larger than life so its shadow shows, and depth is drawn 2.5 × taller than it is so the shapes don't flatten out. That makes the beam look steeper in the drawing than it is; the numbers are calculated at true scale. For reading a real shadow's size, use Read a shadow in the <span data-n="side">SideScan</span> section.</p>
           </div>
